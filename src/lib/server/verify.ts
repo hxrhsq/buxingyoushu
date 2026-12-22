@@ -44,7 +44,7 @@ import {
   searchPlace,
 } from "./amap";
 import { discoverCity } from "./discover";
-import { buildFactSet, mintFactsId, putFactSet } from "./facts";
+import { buildFactSet, getFactSet, mintFactsId, putFactSet } from "./facts";
 import { lookupToilets } from "./toilets";
 import { composeItinerary, toLeg } from "@/lib/itinerary-compose";
 import { auditStopSources, flyaiIdFromSourceOf } from "@/lib/source-evidence";
@@ -59,8 +59,8 @@ if (typeof window !== "undefined") {
   throw new Error("lib/server/verify 只能在 Next.js 服务端加载。");
 }
 
-/** 整条流水线的结果缓存：重复点「校验路线」不再触发任何真实请求。 */
-const PIPELINE_CACHE_TTL_MS = 30 * 60 * 1000;
+/** 整条流水线的结果缓存：重复点「校验路线」不再触发任何真实请求（3 小时仍在 6 小时事实层有效期内）。 */
+const PIPELINE_CACHE_TTL_MS = 3 * 60 * 60 * 1000;
 /** 只负责喂饱 amap.ts 里的串行闸门；真正的限速（≈2.5 QPS）在那边统一做。 */
 const CONCURRENCY = 3;
 
@@ -84,7 +84,13 @@ export async function verifyRoute(
   const explicitStart = Boolean(startKeyword?.trim());
   const cacheKey = `${cityName}|${categories.join(",")}|${explicitStart ? `search:${keyword}` : `fixed:${keyword}`}`;
   const hit = pipelineCache.get(cacheKey);
-  if (hit && Date.now() - hit.at < PIPELINE_CACHE_TTL_MS) return hit.report;
+  if (
+    hit &&
+    Date.now() - hit.at < PIPELINE_CACHE_TTL_MS &&
+    (!hit.report.facts?.factsId || getFactSet(hit.report.facts.factsId) !== null)
+  ) {
+    return hit.report;
+  }
 
   const pending = pipelineInflight.get(cacheKey);
   if (pending) return pending;

@@ -693,7 +693,7 @@ export async function runTurn(
     await streamTask.catch(() => {});
     return {
       ok: false,
-      error: posted.error ?? `提交消息失败（HTTP ${posted.status}）。`,
+      error: humanizeBailianError(posted.error ?? `提交消息失败（HTTP ${posted.status}）。`),
       invokedAt,
       replyText: "",
       eventCount,
@@ -719,11 +719,13 @@ export async function runTurn(
   const replyText = lastCompleteText || assembleDeltas(deltaBuffers);
   const error = replyText
     ? null
-    : scrub(
-        streamError ??
-          (howItEnded === "timeout"
-            ? `等待智能体回复超时（${Math.round(timeoutMs / 1000)} 秒），已中止。`
-            : "智能体没有返回可读的回复文本。"),
+    : humanizeBailianError(
+        scrub(
+          streamError ??
+            (howItEnded === "timeout"
+              ? `等待智能体回复超时（${Math.round(timeoutMs / 1000)} 秒），已中止。`
+              : "智能体没有返回可读的回复文本。"),
+        ),
       );
 
   return {
@@ -741,6 +743,26 @@ export async function runTurn(
     latency: makeLatency(),
     resolvedModel,
   };
+}
+
+/** 将百炼上游返回的裸 JSON / 英文报错转成对用户友好的中文说明，不假装模型已回复。 */
+function humanizeBailianError(raw: string): string {
+  const text = raw.trim();
+  if (!text) return "百炼讲解暂时不可用，请稍后再试；上方已核验路线与数据不受影响。";
+  const lower = text.toLowerCase();
+  if (lower.includes("arrearage") || lower.includes("risk control") || lower.includes("quota")) {
+    return "百炼智能体服务暂不可用（账号额度或风控受限），上方已核验路线与实测数据不受影响。";
+  }
+  if (lower.includes("invalidapikey") || lower.includes("unauthorized") || lower.includes("access_denied")) {
+    return "百炼服务鉴权受限，暂无法生成讲解；上方已核验路线与实测数据不受影响。";
+  }
+  if (lower.includes("throttling") || lower.includes("rate limit") || lower.includes("429")) {
+    return "百炼服务当前请求较多，请稍后再试；上方已核验路线与实测数据不受影响。";
+  }
+  if (text.startsWith("{") && text.endsWith("}")) {
+    return "百炼讲解服务返回异常，请稍后再试；上方已核验路线与实测数据不受影响。";
+  }
+  return text;
 }
 
 /**

@@ -29,7 +29,7 @@ const RATE_LIMIT_BACKOFF_MS = [600, 1500, 3000];
 /** POI 与步行路径都很稳定，6 小时缓存足以让重复点击零成本。 */
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 /** 小时闸只作防抖；日闸才是额度兜底，双保险都碰不到官方 5000 次/天的天花板。 */
-const PLACE_HOURLY_CAP = 40;
+const PLACE_HOURLY_CAP = 60;
 const WALKING_HOURLY_CAP = 200;
 const PLACE_DAILY_CAP = 90;
 const WALKING_DAILY_CAP = 4000;

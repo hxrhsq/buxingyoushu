@@ -13,10 +13,10 @@ if (typeof window !== "undefined") {
   throw new Error("lib/server/discover 只能在 Next.js 服务端加载。");
 }
 
-/** 命中缓存就不发真实请求：同一城市+类别 10 分钟内只花一次钱。 */
-const CACHE_TTL_MS = 10 * 60 * 1000;
+/** 命中缓存就不发真实请求：同一城市+类别 2 小时内只花一次钱。 */
+const CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 /** 每小时最多真实 spawn 多少次 CLI，防止连点或多标签页刷出费用。 */
-const HOURLY_CALL_CAP = 12;
+const HOURLY_CALL_CAP = 24;
 const HOUR_MS = 60 * 60 * 1000;
 
 interface CacheEntry {

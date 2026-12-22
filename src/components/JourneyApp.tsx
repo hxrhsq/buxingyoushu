@@ -3,8 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DiscoverPanel } from "@/components/DiscoverPanel";
 import { ElderView } from "@/components/ElderView";
-import { ExplorePanel } from "@/components/ExplorePanel";
-import { ItineraryPanel } from "@/components/ItineraryPanel";
 import { MapPanel } from "@/components/MapPanel";
 import { NegotiationPanel } from "@/components/NegotiationPanel";
 import { PlanActionBar } from "@/components/PlanActionBar";
@@ -496,35 +494,14 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
               </>
             )}
 
-            {/* 演示链路（预写行程与讲解）只是样例参考，不该占首屏：
-                只在「更多」页里出现，且一旦有真实路线就完全不显示。 */}
-            {!activeItinerary && !jointMode && !verifiedRoute.report && hasRoute === false && planPage === "advanced" && (
-              <>
-                <p className="rounded-xl bg-paper px-3 py-2 text-[10.5px] leading-relaxed text-ink-500 ring-1 ring-line">
-                  下面是**演示样例**（不是这次的真实结果），用来看界面大致长什么样。
+            {/* 还没有生成路线时点开「核验明细」，不展示旧版西湖 Mock，直接说明生成后可看的内容。 */}
+            {!hasRoute && !jointBlocked && planPage === "advanced" && (
+              <div className="rounded-2xl border border-line bg-card p-4 text-[11px] leading-relaxed text-ink-500">
+                <p className="font-semibold text-ink-700">生成路线后即可查看核验明细</p>
+                <p className="mt-1">
+                  回到「行程」选好城市并点「按这个条件生成路线」，这里会展示飞猪候选地点、高德逐段实测记录、坐标系判定以及本次接口调用计数。
                 </p>
-                <ItineraryPanel
-                  routeLabel={journey.route.label}
-                  routeSummary={journey.route.summary}
-                  totalWalkMeters={journey.route.totalWalkMeters}
-                  totalMinutes={journey.route.totalMinutes}
-                  pois={journey.pois}
-                  activePoi={journey.activePoi}
-                  visitedIds={journey.visitedIds}
-                  legFrom={journey.legFrom}
-                  routeId={journey.route.id}
-                  isActiveVisited={journey.isActiveVisited}
-                  explorationStatus={journey.explorationStatus}
-                  onSelect={journey.selectPoi}
-                  onArrive={journey.markArrived}
-                  onToggleRoute={journey.toggleRoute}
-                />
-                <ExplorePanel
-                  poi={journey.activePoi}
-                  exploration={journey.exploration}
-                  explorationStatus={journey.explorationStatus}
-                />
-              </>
+              </div>
             )}
           </div>
 

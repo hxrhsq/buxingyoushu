@@ -61,11 +61,12 @@ interface ResolveFail {
 function segmentPresetsFor(currentLongest: number): Preset[] {
   const half = Math.max(200, Math.round((currentLongest * 0.5) / 50) * 50);
   const threeQuarters = Math.max(200, Math.round((currentLongest * 0.75) / 50) * 50);
-  return [
-    { label: "一小段", sub: `≤ ${half} 米`, meters: half },
-    { label: "一段", sub: `≤ ${threeQuarters} 米`, meters: threeQuarters },
-    { label: "不限", sub: "只要能走就行", meters: null },
-  ];
+  const presets: Preset[] = [{ label: "一小段", sub: `≤ ${half} 米`, meters: half }];
+  if (threeQuarters > half) {
+    presets.push({ label: "一段", sub: `≤ ${threeQuarters} 米`, meters: threeQuarters });
+  }
+  presets.push({ label: "不限", sub: "只要能走就行", meters: null });
+  return presets;
 }
 export function WalkLimitPanel({
   factsId,
