@@ -249,6 +249,15 @@ Next.js 16（App Router + Turbopack）· React 19 · TypeScript · Tailwind CSS 
 
 ![酒店卡](https://raw.githubusercontent.com/hxrhsq/buxingyoushu/main/evidence/hotel-card.png)
 
+### 7. 最新线上实拍补充（2026-12-22 · bxys.peiqirui.com，保留上文历史截图留痕）
+
+以下为当前公网版本（济南 / 南京 / 扬州三城首页、新中式界面、真实路网核验、双约束调整与大字版）的线上实拍：
+
+![最新线上首页（济南/南京/扬州三城）](https://raw.githubusercontent.com/hxrhsq/buxingyoushu/main/evidence/live-home-2026-12-22.png)
+![最新线上行程页（济南历下古城真实路网核验）](https://raw.githubusercontent.com/hxrhsq/buxingyoushu/main/evidence/live-route-jinan-2026-12-22.png)
+![最新线上调整页（双约束体力评估器与改上限不再花钱）](https://raw.githubusercontent.com/hxrhsq/buxingyoushu/main/evidence/live-adjust-jinan-2026-12-22.png)
+![最新线上大字版（给爸妈看 · 济南路线）](https://raw.githubusercontent.com/hxrhsq/buxingyoushu/main/evidence/live-elder-jinan-2026-12-22.png)
+
 **演示视频**（90 秒，竖屏，全程真实界面录屏）：https://bxys.peiqirui.com/demo-video.mp4 ——从说需求、生成路线（总步行 13 分钟 / 总行程 2 小时 33 分）、点「我到了」听到达讲解、切给爸妈看的大字版，到收紧单段上限后重排（界面明示「高德调用 0 次」）的完整实录。
 
 ---
