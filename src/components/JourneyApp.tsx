@@ -24,7 +24,12 @@ import { executableOfficial, resolveNegotiationLayout } from "@/lib/negotiation/
 import { parseCategories } from "@/lib/discovery";
 import { HOME_CITIES, cityConfigOf } from "@/lib/verification";
 import { HotelCard } from "@/components/HotelCard";
-import { DEFAULT_STAY_MINUTES, minutesLabel } from "@/lib/walk-minutes";
+import {
+  DEFAULT_PACE_MULTIPLIER,
+  DEFAULT_STAY_MINUTES,
+  minutesLabel,
+  type PaceMultiplier,
+} from "@/lib/walk-minutes";
 
 type MobileTab = "map" | "plan";
 /** 生成路线之后的右栏分页：一屏只回答一个问题 */
@@ -75,6 +80,8 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
   const [preflightMinutes, setPreflightMinutes] = useState<number | null | undefined>(undefined);
   // 每站停留分钟（D2）：只在「调整」页改；换类别重新核验后也要按它重解
   const [stayMinutes, setStayMinutes] = useState<number>(DEFAULT_STAY_MINUTES);
+  // 爸妈步速档位（1 / 1.3 / 1.5）：只在「调整」页改，纯本地换算 0 调用
+  const [paceMultiplier, setPaceMultiplier] = useState<PaceMultiplier>(DEFAULT_PACE_MULTIPLIER);
   /** 换起点：默认用城市注册表里的固定起点，用户显式输入后才按新关键词重新核验 */
   const [customStartKeyword, setCustomStartKeyword] = useState("");
   const [showStartEditor, setShowStartEditor] = useState(false);
@@ -147,10 +154,10 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
     ? `你提到的${placeResolution.unmatched.join("、")}在这座城没找到或没通过核验，没有当成条件。`
     : null;
   useEffect(() => {
-    // 没回答、或答了「不确定」时不重解：核验给出的就是不设上限的最优路线，没有什么可重排的
+    // 没回答、或答了「不确定」且未调步速时不重解：核验给出的就是标准步速不设上限的最优路线
     if (!preflightFactsId) return;
-    if (typeof preflightMinutes !== "number" && !hasPlaceConditions) return;
-    const resolvedKey = `${preflightFactsId}|${preflightMinutes}|${stayMinutes}|${conditionKey}`;
+    if (typeof preflightMinutes !== "number" && !hasPlaceConditions && paceMultiplier === DEFAULT_PACE_MULTIPLIER) return;
+    const resolvedKey = `${preflightFactsId}|${preflightMinutes}|${stayMinutes}|${paceMultiplier}|${conditionKey}`;
     if (resolvedKeyRef.current === resolvedKey) return;
     let cancelled = false;
     void (async () => {
@@ -162,6 +169,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
             factsId: preflightFactsId,
             maxTotalMinutes: typeof preflightMinutes === "number" ? preflightMinutes : null,
             stayMinutes,
+            paceMultiplier,
             mustVisit: placeResolution.mustVisit,
             neverAccept: placeResolution.neverAccept,
           }),
@@ -186,7 +194,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
       }
     })();
     return () => { cancelled = true; };
-  }, [preflightFactsId, preflightMinutes, stayMinutes, conditionKey, hasPlaceConditions, placeResolution]);
+  }, [preflightFactsId, preflightMinutes, stayMinutes, paceMultiplier, conditionKey, hasPlaceConditions, placeResolution]);
   // 调整过之后，核验面板显示的就是这一份；原始核验结果只在开发调试面板里保留。
   const routeAdjusted = activeItinerary !== null && activeItinerary !== (verifiedRoute.report?.itinerary ?? null);
   const scene: "verified" | "demo" = activeItinerary ? "verified" : "demo";
@@ -419,6 +427,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
                   categories={discover.selected}
                   activeItinerary={activeItinerary}
                   restSpots={activeRestSpots}
+                  paceMultiplier={jointRoute ? DEFAULT_PACE_MULTIPLIER : paceMultiplier}
                   routeAdjusted={jointRoute ? false : routeAdjusted}
                   jointRevision={jointRoute ? (plan.snapshot?.officialRevision ?? null) : null}
                   onSelectCategories={discover.selectCategories}
@@ -469,15 +478,17 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
                     currentWalkMinutes={activeItinerary?.totalWalkMinutes ?? null}
                     selectedMinutes={preflightMinutes}
                     selectedStay={stayMinutes}
+                    selectedPace={paceMultiplier}
                     mustVisit={placeResolution.mustVisit}
                     neverAccept={placeResolution.neverAccept}
                     onResolved={(itinerary, applied, resolvedRestSpots) => {
                       setSoloOverride(itinerary);
                       if (resolvedRestSpots !== undefined) setSoloRestSpots(resolvedRestSpots);
                       setPreflightNote(null);
-                      resolvedKeyRef.current = `${preflightFactsId}|${applied.maxWalkMinutes}|${applied.stayMinutes}|${conditionKey}`;
+                      resolvedKeyRef.current = `${preflightFactsId}|${applied.maxWalkMinutes}|${applied.stayMinutes}|${applied.paceMultiplier}|${conditionKey}`;
                       setPreflightMinutes(applied.maxWalkMinutes);
                       setStayMinutes(applied.stayMinutes);
+                      setPaceMultiplier(applied.paceMultiplier);
                       // 评估器的第二条进度条要靠这个上限；null 会显示成「未设上限」
                       setSegmentLimitMeters(applied.maxSegmentMeters);
                     }}
@@ -539,6 +550,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
         itinerary={activeItinerary}
         toilets={verifiedRoute.report?.toilets}
         restSpots={activeRestSpots}
+        paceMultiplier={jointRoute ? DEFAULT_PACE_MULTIPLIER : paceMultiplier}
         limitMinutes={preflightMinutes ?? null}
       />
     </div>

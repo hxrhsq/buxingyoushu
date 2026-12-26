@@ -1,4 +1,5 @@
 import { formatDistance, formatMinutes } from "@/lib/format";
+import { amapWalkNavUrl } from "@/lib/geo";
 import { formatHangzhouDateTime } from "@/lib/hangzhou-time";
 import { AgentPanel } from "@/components/AgentPanel";
 import { MidLegRestNode, StopRestSpotLine } from "@/components/RestSpotNote";
@@ -9,7 +10,13 @@ import { sameCategories, type FlyAiPoiCategory } from "@/lib/discovery";
 import type { VerifiedRoute, VerifyPhase } from "@/hooks/useVerifiedRoute";
 import type { AgentController } from "@/hooks/useAgent";
 import { MATCH_STATUS_LABELS, OPENING_STATUS_LABELS } from "@/lib/verification";
-import { billOf, stayText } from "@/lib/walk-minutes";
+import {
+  billOf,
+  DEFAULT_PACE_MULTIPLIER,
+  paceLabel,
+  stayText,
+  type PaceMultiplier,
+} from "@/lib/walk-minutes";
 import type {
   CandidateMatch,
   DatumConclusion,
@@ -54,6 +61,7 @@ export function VerifiedRoutePanel({
   categories,
   activeItinerary,
   restSpots,
+  paceMultiplier = DEFAULT_PACE_MULTIPLIER,
   routeAdjusted,
   jointRevision = null,
   onSelectCategories,
@@ -68,6 +76,8 @@ export function VerifiedRoutePanel({
   activeItinerary: VerifiedItinerary | null;
   /** 当前生效行程对应的休息点（调整上限重解后由 /api/resolve 零调用更新） */
   restSpots?: RestSpotLookup | null;
+  /** 爸妈步速系数（1 = 高德原预计；1.3 / 1.5 = 长辈慢速换算） */
+  paceMultiplier?: PaceMultiplier;
   routeAdjusted: boolean;
   /** 双方确认的正式版本号；非空时屏幕上这一份就是它，不再是单人调整结果 */
   jointRevision?: number | null;
@@ -135,10 +145,19 @@ export function VerifiedRoutePanel({
             </p>
           ) : routeAdjusted ? (
             <p className="mt-3 rounded-lg bg-accent-500/10 px-2.5 py-2 text-[11px] leading-relaxed text-accent-700">
-              以下是按你定的条件（全程能走多久、每站停留多久）重新排的当前生效路线，与地图一致；原始核验记录保留在「核验明细」页。
+              以下是按你定的条件（全程能走多久、每站停留多久、爸妈步速）重新排的当前生效路线，与地图一致；原始核验记录保留在「核验明细」页。
             </p>
           ) : null}
-          <Itinerary itinerary={shownItinerary} selectedStopId={selectedStopId} arrivedStopIds={arrivedStopIds} onSelectStop={onSelectStop} agent={agent} toilets={report?.toilets} restSpots={effectiveRestSpots} />
+          <Itinerary
+            itinerary={shownItinerary}
+            selectedStopId={selectedStopId}
+            arrivedStopIds={arrivedStopIds}
+            onSelectStop={onSelectStop}
+            agent={agent}
+            toilets={report?.toilets}
+            restSpots={effectiveRestSpots}
+            paceMultiplier={paceMultiplier}
+          />
         </>
       )}
 
@@ -293,6 +312,7 @@ function Itinerary({
   agent,
   toilets,
   restSpots,
+  paceMultiplier = DEFAULT_PACE_MULTIPLIER,
 }: {
   itinerary: VerifiedItinerary;
   selectedStopId: string | null;
@@ -302,8 +322,13 @@ function Itinerary({
   agent: AgentController;
   toilets?: ToiletLookup | null;
   restSpots?: RestSpotLookup | null;
+  paceMultiplier?: PaceMultiplier;
 }) {
   const arrived = new Set(arrivedStopIds);
+  const startNavUrl = amapWalkNavUrl({
+    name: itinerary.start.name,
+    position: itinerary.start.position,
+  });
   return (
     <div className="mt-3 rounded-2xl border border-line bg-paper/70 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -329,7 +354,9 @@ function Itinerary({
       </dl>
 
       <p className="mt-2 text-[10px] leading-relaxed text-ink-500">
-        13:00 出发 · 步行实测
+        {paceMultiplier > 1
+          ? `13:00 出发 · 按${paceLabel(paceMultiplier)}步速（高德实测 × ${paceMultiplier} 换算）`
+          : "13:00 出发 · 步行实测"}
       </p>
 
       <ol className="mt-3">
@@ -337,7 +364,7 @@ function Itinerary({
           <span className="grid size-5 shrink-0 place-items-center rounded-md bg-brand-700 font-display text-[11px] font-bold text-white">
             起
           </span>
-          <span className="min-w-0 text-[12px] font-medium text-ink-900">
+          <span className="min-w-0 flex-1 text-[12px] font-medium text-ink-900">
             <span className="font-display font-bold">{itinerary.start.name}</span>
             <span className="ml-1.5">
               <SourceTag kind="amap" />
@@ -346,6 +373,17 @@ function Itinerary({
               {itinerary.start.address ?? "高德未返回地址"}
             </span>
           </span>
+          <a
+            href={startNavUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="amap-nav-start"
+            title="在高德地图打开前往集合点的步行导航（默认从您当前位置出发）"
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-line bg-paper px-2 py-0.5 text-[11px] font-medium text-brand-700 transition hover:bg-brand-50"
+          >
+            高德导航
+            <span aria-hidden>↗</span>
+          </a>
         </li>
 
         {itinerary.stops.map((stop, index) => {
@@ -376,6 +414,7 @@ function Itinerary({
                         {formatDistance(leg.distanceMeters)}
                       </strong>{" "}
                       · 约 {leg.durationMinutes} 分钟
+                      {paceMultiplier > 1 ? `（${paceMultiplier}×）` : ""}
                     </span>
                   </p>
                   <MidLegRestNode lookup={restSpots} legIndex={index} />
@@ -497,6 +536,17 @@ function Itinerary({
                   >
                     {isActive ? "地图已定位" : "在地图定位"}
                   </button>
+                  <a
+                    href={amapWalkNavUrl({ name: stop.name, position: stop.position })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="amap-nav-stop"
+                    title="在高德地图打开前往本站的步行导航（默认从您当前位置出发）"
+                    className="inline-flex items-center gap-0.5 rounded-xl bg-paper px-2.5 py-1.5 text-[11px] font-medium text-brand-700 ring-1 ring-line transition hover:bg-brand-50"
+                  >
+                    高德导航
+                    <span aria-hidden>↗</span>
+                  </a>
                 </div>
 
                 {/* 讲解只在这一站被选中、且这段讲解确实是它自己的时候才渲染，避免串站 */}
@@ -520,7 +570,9 @@ function Itinerary({
       </ol>
 
       <p className="mt-2 text-[10px] leading-relaxed text-ink-500">
-        合计 {formatMinutes(itinerary.totalMinutes)}：步行 {itinerary.totalWalkMinutes} 分钟（实测）＋ 停留 {stayText(billOf(itinerary))}（模拟，可在「调整」页改）＋ 缓冲 {itinerary.bufferMinutes} 分钟。
+        合计 {formatMinutes(itinerary.totalMinutes)}：步行 {itinerary.totalWalkMinutes} 分钟（
+        {paceMultiplier > 1 ? `实测 × ${paceMultiplier} 换算` : "实测"}）＋ 停留{" "}
+        {stayText(billOf(itinerary))}（模拟，可在「调整」页改）＋ 缓冲 {itinerary.bufferMinutes} 分钟。
       </p>
       {itinerary.stops[0]?.jumpUrl && (
         <div className="mt-2 flex items-center gap-2 rounded-lg border border-line bg-paper px-2.5 py-2">

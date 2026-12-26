@@ -94,3 +94,30 @@ export function parseAmapLocation(location: unknown): LatLng | null {
 export function formatLatLng(point: LatLng): string {
   return `${point.lat.toFixed(6)},${point.lng.toFixed(6)}`;
 }
+
+/**
+ * 构造高德步行导航外链（GCJ-02 坐标，零 API 消耗）。
+ * 手机端自动尝试唤起高德地图 App，桌面端打开高德网页版导航；不传 from 时由高德使用用户当前定位。
+ */
+export function amapWalkNavUrl(target: {
+  name: string;
+  position: LatLng;
+  from?: { name?: string; position: LatLng } | null;
+}): string {
+  const params = new URLSearchParams({
+    to: `${target.position.lng.toFixed(6)},${target.position.lat.toFixed(6)},${target.name}`,
+    mode: "walk",
+    policy: "0",
+    src: "buxingyoushu",
+    coordinate: "gaode",
+    callnative: "1",
+  });
+  if (target.from) {
+    params.set(
+      "from",
+      `${target.from.position.lng.toFixed(6)},${target.from.position.lat.toFixed(6)},${target.from.name ?? "起点"}`,
+    );
+  }
+  return `https://uri.amap.com/navigation?${params.toString()}`;
+}
+
