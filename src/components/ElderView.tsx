@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { ToiletLookup, VerifiedItinerary } from "@/lib/types";
+import type { RestSpotLookup, ToiletLookup, VerifiedItinerary } from "@/lib/types";
 import { minutesLabel } from "@/lib/walk-minutes";
 
 /**
@@ -22,6 +22,7 @@ export function ElderView({
   onClose,
   itinerary,
   toilets,
+  restSpots,
   limitMinutes,
   segmentLimitMeters = null,
 }: {
@@ -29,6 +30,7 @@ export function ElderView({
   onClose: () => void;
   itinerary: VerifiedItinerary | null;
   toilets?: ToiletLookup | null;
+  restSpots?: RestSpotLookup | null;
   /** 说好的「全程步行最多多少分钟」；没答或答了「不确定」都传 null，此时不显示这一行 */
   limitMinutes: number | null;
   /** 单段上限目前不对用户露出；保留这个入口，打开单段条件时原样可用 */
@@ -132,11 +134,13 @@ export function ElderView({
               )}
             </div>
 
-            {/* 逐站：地名 + 到下一站多远 + 厕所在哪 */}
+            {/* 逐站：地名 + 到下一站多远 + 厕所在哪 + 哪能歇 */}
             <ol className="mt-6 space-y-5">
               {stops.map((stop, index) => {
                 const leg = legs[index];
                 const toilet = toilets?.nearest?.find((item) => item.anchorName === stop.name);
+                const stopRest = restSpots?.byStop?.find((item) => item.stopId === stop.flyaiId || item.stopName === stop.name);
+                const legRest = restSpots?.byLeg?.find((item) => item.legIndex === index);
                 return (
                   <li key={`${stop.flyaiId}-${index}`} className="rounded-2xl border-2 border-line px-4 py-4">
                     <p className="font-bold text-ink-900" style={{ fontSize: px(26), lineHeight: 1.5 }}>
@@ -147,7 +151,17 @@ export function ElderView({
                     </p>
                     {leg && (
                       <p className="mt-2 text-ink-800" style={{ fontSize: px(21), lineHeight: 1.6 }}>
-                        往下走 <strong>{leg.distanceMeters}</strong> 米，约 <strong>{leg.durationMinutes}</strong> 分钟
+                        走过来 <strong>{leg.distanceMeters}</strong> 米，约 <strong>{leg.durationMinutes}</strong> 分钟
+                      </p>
+                    )}
+                    {legRest && (
+                      <p className="mt-2 rounded-xl bg-emerald-50 px-3 py-2 text-emerald-900" style={{ fontSize: px(20), lineHeight: 1.6 }}>
+                        半路附近可歇：<strong>{legRest.primary.name}</strong>（{legRest.primary.categoryLabel}，离路直线约 {legRest.primary.straightLineMeters} 米，营业以现场为准）
+                      </p>
+                    )}
+                    {stopRest && (
+                      <p className="mt-2 text-emerald-900" style={{ fontSize: px(20), lineHeight: 1.6 }}>
+                        附近可歇：<strong>{stopRest.primary.name}</strong>（{stopRest.primary.categoryLabel}，直线约 {stopRest.primary.straightLineMeters} 米）
                       </p>
                     )}
                     {toilet && (

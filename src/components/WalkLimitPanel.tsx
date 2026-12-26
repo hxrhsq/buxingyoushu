@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useState } from "react";
-import type { VerifiedItinerary } from "@/lib/types";
+import type { RestSpotLookup, VerifiedItinerary } from "@/lib/types";
 import {
   DEFAULT_STAY_MINUTES,
   STAY_MINUTE_OPTIONS,
@@ -48,6 +48,7 @@ interface ResolveOk {
   itinerary: VerifiedItinerary;
   explanation: Explanation;
   execution: { allowed: boolean; reason: string };
+  restSpots?: RestSpotLookup | null;
   cost: { newAmapCalls: number };
 }
 interface ResolveFail {
@@ -104,6 +105,7 @@ export function WalkLimitPanel({
   onResolved?: (
     itinerary: VerifiedItinerary,
     applied: { maxWalkMinutes: number | null | undefined; stayMinutes: number; maxSegmentMeters: number | null },
+    restSpots?: RestSpotLookup | null,
   ) => void;
 }) {
   const [active, setActive] = useState<number | null | undefined>(selectedMinutes);
@@ -149,14 +151,19 @@ export function WalkLimitPanel({
           return;
         }
         if (body && "ok" in body && body.ok) {
-          setResult(body as ResolveOk);
+          const okBody = body as ResolveOk;
+          setResult(okBody);
           setFailure(null);
-          onResolved?.((body as ResolveOk).itinerary, {
-            maxWalkMinutes: minutes,
-            stayMinutes: stay,
-            // 单段档位在调用处显式传入；未传时表示「不改单段」，回填 null 让上层知道当前没设这条限制
-            maxSegmentMeters: segmentMeters !== undefined ? segmentMeters : null,
-          });
+          onResolved?.(
+            okBody.itinerary,
+            {
+              maxWalkMinutes: minutes,
+              stayMinutes: stay,
+              // 单段档位在调用处显式传入；未传时表示「不改单段」，回填 null 让上层知道当前没设这条限制
+              maxSegmentMeters: segmentMeters !== undefined ? segmentMeters : null,
+            },
+            okBody.restSpots ?? null,
+          );
         } else {
           setFailure(body as ResolveFail);
           setResult(null);

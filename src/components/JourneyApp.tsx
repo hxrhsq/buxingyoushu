@@ -10,7 +10,7 @@ import { SiteHeader } from "@/components/SiteHeader";
 import { AuditDetails, VerifiedRoutePanel } from "@/components/VerifiedRoutePanel";
 import { StaminaMeter } from "@/components/StaminaMeter";
 import { WalkLimitPanel } from "@/components/WalkLimitPanel";
-import type { VerifiedItinerary } from "@/lib/types";
+import type { RestSpotLookup, VerifiedItinerary } from "@/lib/types";
 import { useAgent } from "@/hooks/useAgent";
 import { useDiscover } from "@/hooks/useDiscover";
 import { useJourney } from "@/hooks/useJourney";
@@ -20,7 +20,7 @@ import { useRouteGeometry } from "@/hooks/useRouteGeometry";
 import { useVerifiedRoute } from "@/hooks/useVerifiedRoute";
 import { buildVerifiedScene } from "@/lib/map/verified-scene";
 import type { MapFeature, MapRouteLine } from "@/components/map/types";
-import { executableOfficial } from "@/lib/negotiation/official-view";
+import { executableOfficial, resolveNegotiationLayout } from "@/lib/negotiation/official-view";
 import { parseCategories } from "@/lib/discovery";
 import { HOME_CITIES, cityConfigOf } from "@/lib/verification";
 import { HotelCard } from "@/components/HotelCard";
@@ -69,6 +69,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
   // 两者都还没有时只能继续显示演示行程，绝不把未核验的飞猪坐标画上去。
   // 亲情模式：用户在「爸妈全程一共能走多久」里重解出的行程优先于智能体结果，因为它是最新的显式选择。
   const [soloOverride, setSoloOverride] = useState<VerifiedItinerary | null>(null);
+  const [soloRestSpots, setSoloRestSpots] = useState<RestSpotLookup | null>(null);
   // 出门前先问的那一句：爸妈全程一共能走多久（分钟）。定下来之后，核验一完成就用它重解一次，不用生成完再改。
   // 三种状态不能混：undefined = 还没回答；null = 用户答了「不确定」（不设上限）；数字 = 用户选的分钟数。
   const [preflightMinutes, setPreflightMinutes] = useState<number | null | undefined>(undefined);
@@ -78,21 +79,37 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
   const [customStartKeyword, setCustomStartKeyword] = useState("");
   const [showStartEditor, setShowStartEditor] = useState(false);
   const [elderOpen, setElderOpen] = useState(false);
-  const activeItinerary = jointRoute ?? soloOverride ?? agent.activeItinerary;
-  /** 是否已经有真实路线：首屏只在「没有路线」时展示提问与生成按钮，生成后切成三个分页 */
-  const hasRoute = (activeItinerary?.stops?.length ?? 0) > 0;
+  const activeItinerary = jointBlocked ? null : (jointRoute ?? soloOverride ?? agent.activeItinerary);
+  const activeRestSpots = jointBlocked
+    ? null
+    : (soloOverride ? (soloRestSpots ?? verifiedRoute.report?.restSpots ?? null) : (verifiedRoute.report?.restSpots ?? null));
+  const {
+    hasRoute,
+    showLeftPane,
+    showNegotiation,
+    showPreflightHint,
+  } = resolveNegotiationLayout({
+    jointBlocked,
+    jointRoute,
+    soloOverride,
+    agentItinerary: agent.activeItinerary,
+    planPage,
+  });
 
   /**
    * 出门前定的那条线，用在「核验刚成功」这一刻：拿事实层免费重解一次，
    * 用户就不用先生成一条不合用的路线再手动改。
    * 只在 factsId 变化时跑一次，避免每次渲染都发请求；失败就保留核验原结果。
    */
+  /** 首屏一句话里提到的地点，用户标成「必去 / 不去」后才成为条件 */
+  const [placeConditions, setPlaceConditions] = useState<Record<string, "must" | "never">>({});
   const preflightFactsId = verifiedRoute.report?.ok ? verifiedRoute.report.facts?.factsId ?? null : null;
   const previousFactsIdRef = useRef<string | null>(null);
   // 只有「已经有一份事实集，又换了一份新的」才作废旧重解与地点条件；首次核验成功不能误清空
   useEffect(() => {
     if (previousFactsIdRef.current !== null && previousFactsIdRef.current !== preflightFactsId) {
       setSoloOverride(null);
+      setSoloRestSpots(null);
       setPlaceConditions({});
     }
     previousFactsIdRef.current = preflightFactsId;
@@ -103,8 +120,6 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
   const resolvedKeyRef = useRef<string | null>(null);
   /** 「一口气能走」的上限；null = 没设。评估器要靠它画第二条进度条，必须能触发重渲染。 */
   const [segmentLimitMeters, setSegmentLimitMeters] = useState<number | null>(null);
-  /** 首屏一句话里提到的地点，用户标成「必去 / 不去」后才成为条件 */
-  const [placeConditions, setPlaceConditions] = useState<Record<string, "must" | "never">>({});
   const togglePlaceCondition = (text: string, kind: "must" | "never") => {
     setPlaceConditions((previous) => {
       const next = { ...previous };
@@ -157,6 +172,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
         if (body?.ok === true && body.itinerary) {
           resolvedKeyRef.current = resolvedKey;
           setSoloOverride(body.itinerary);
+          setSoloRestSpots(body.restSpots ?? null);
           setPreflightNote(null);
         } else {
           // 定得太紧时如实说清楚，不能静默退回一条超限的路线
@@ -185,9 +201,10 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
             agent.arrivedStopIds,
             agent.selectedStopId,
             geometry.byLeg,
+            activeRestSpots,
           )
         : null,
-    [activeItinerary, agent.arrivedStopIds, agent.selectedStopId, geometry.byLeg],
+    [activeItinerary, activeRestSpots, agent.arrivedStopIds, agent.selectedStopId, geometry.byLeg],
   );
 
   const mapFeatures: MapFeature[] = verifiedScene?.features ?? journey.mapFeatures;
@@ -223,13 +240,13 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
 
       {/* 没有真实路线时右栏居中、地图整块不出现：首页只回答一个问题 */}
       <main className={`mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-4 px-4 pt-4 pb-40 sm:px-6 lg:items-start lg:pb-4 ${
-        hasRoute ? "lg:grid lg:grid-cols-[minmax(0,1fr)_25rem]" : "lg:grid lg:grid-cols-[minmax(0,44rem)] lg:justify-center"
+        showLeftPane ? "lg:grid lg:grid-cols-[minmax(0,1fr)_25rem]" : "lg:grid lg:grid-cols-[minmax(0,44rem)] lg:justify-center"
       }`}>
-        {hasRoute && (
+        {showLeftPane && (
           <div
             // min-w-0 + overflow-hidden：grid 子项默认 min-width:auto，
             // 地图里的 SVG 是 replaced 元素，会把整列撑宽并压到右栏上。
-            className={`min-w-0 overflow-hidden ${tab === "map" ? "block" : "hidden"} lg:sticky lg:top-4 lg:block lg:h-[calc(100dvh-7.5rem)]`}
+            className={`min-w-0 overflow-hidden ${!jointBlocked && tab === "map" ? "block" : "hidden"} lg:sticky lg:top-4 lg:block lg:h-[calc(100dvh-7.5rem)]`}
           >
             {jointBlocked ? (
               <div className="flex min-h-[24rem] h-full items-center justify-center rounded-2xl border border-line bg-card p-6">
@@ -237,7 +254,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
                   <h2 className="font-semibold">路线暂停执行，等待双方确认</h2>
                   <p className="mt-2 text-ink-500">{jointBlockReason}</p>
                   <p className="mt-2 text-ink-500">确认前不显示旧路线，也不会切回单人行程。</p>
-                  <a href="#joint-negotiation" onClick={() => setTab("plan")} className="mt-3 inline-block text-brand-700 underline">查看协商与确认</a>
+                  <a href="#joint-negotiation" onClick={() => { setTab("plan"); setPlanPage("advanced"); }} className="mt-3 inline-block text-brand-700 underline">查看协商与确认</a>
                 </div>
               </div>
             ) : <MapPanel
@@ -332,7 +349,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
               <div className="rounded-2xl border border-line bg-card/95 p-3 text-xs shadow-sm">
                 <p className="font-medium">双人方案尚未生效</p>
                 <p className="mt-1 text-ink-500">{jointBlockReason}</p>
-                <a href="#joint-negotiation" onClick={() => setTab("plan")} className="mt-2 inline-block text-brand-700 underline">查看双方条件并确认</a>
+                <a href="#joint-negotiation" onClick={() => { setTab("plan"); setPlanPage("advanced"); }} className="mt-2 inline-block text-brand-700 underline">查看双方条件并确认</a>
               </div>
             ) : <PlanActionBar route={verifiedRoute} agent={agent} categories={discover.selected} itineraryCategories={itineraryCategories} jointLocked={jointRoute !== null} preflightMinutes={preflightMinutes} onPreflightChange={setPreflightMinutes} placeConditions={placeConditions} onTogglePlaceCondition={togglePlaceCondition} startKeyword={customStartKeyword.trim() || undefined} cityName={journey.context.city} stayMinutes={stayMinutes} />}
           </div>
@@ -380,10 +397,10 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
           )}
 
           <div
-            className={`${!hasRoute || tab === "plan" ? "flex" : "hidden"} flex-col gap-4 lg:flex lg:overflow-y-auto lg:pr-1`}
+            className={`${!hasRoute || jointBlocked || tab === "plan" ? "flex" : "hidden"} flex-col gap-4 lg:flex lg:overflow-y-auto lg:pr-1`}
           >
             {/* ── 还没有路线：行程页只留一句下一步，提问与生成都在上面的主流程条里 ── */}
-            {!hasRoute ? (
+            {showPreflightHint ? (
               <p className="rounded-2xl border border-line bg-card px-4 py-3 text-[11px] leading-relaxed text-ink-500">
                 回答上面那一句、点「生成我的路线」即可。要换「文创街区」以外的类别，生成后到「核验明细」里换。
               </p>
@@ -401,6 +418,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
                   route={verifiedRoute}
                   categories={discover.selected}
                   activeItinerary={activeItinerary}
+                  restSpots={activeRestSpots}
                   routeAdjusted={jointRoute ? false : routeAdjusted}
                   jointRevision={jointRoute ? (plan.snapshot?.officialRevision ?? null) : null}
                   onSelectCategories={discover.selectCategories}
@@ -453,8 +471,9 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
                     selectedStay={stayMinutes}
                     mustVisit={placeResolution.mustVisit}
                     neverAccept={placeResolution.neverAccept}
-                    onResolved={(itinerary, applied) => {
+                    onResolved={(itinerary, applied, resolvedRestSpots) => {
                       setSoloOverride(itinerary);
+                      if (resolvedRestSpots !== undefined) setSoloRestSpots(resolvedRestSpots);
                       setPreflightNote(null);
                       resolvedKeyRef.current = `${preflightFactsId}|${applied.maxWalkMinutes}|${applied.stayMinutes}|${conditionKey}`;
                       setPreflightMinutes(applied.maxWalkMinutes);
@@ -488,10 +507,15 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
                   </button>
                 </div>
                 <DiscoverPanel cityName={journey.context.city} discover={discover} />
-                <div id="joint-negotiation">
-                  <NegotiationPanel plan={plan} factsId={verifiedRoute.report?.facts?.factsId ?? null} />
-                </div>
               </>
+            )}
+
+            {/* 双人协商面板放在独立稳定槽位：进入协商（jointBlocked 变 true）或提交条件（busy 切换）时不会卸载，
+                避免点「发起双人协商」后页面失去面板与退出入口，或提交条件时丢失补测报价与草稿。 */}
+            {showNegotiation && (
+              <div id="joint-negotiation">
+                <NegotiationPanel plan={plan} factsId={verifiedRoute.report?.facts?.factsId ?? null} />
+              </div>
             )}
 
             {/* 还没有生成路线时点开「核验明细」，不展示旧版西湖 Mock，直接说明生成后可看的内容。 */}
@@ -508,12 +532,13 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
         </div>
       </main>
 
-      {/* 大字版：全屏覆盖，只讲去哪、走多久、厕所在哪 */}
+      {/* 大字版：全屏覆盖，只讲去哪、走多久、厕所在哪、哪能歇 */}
       <ElderView
         open={elderOpen}
         onClose={() => setElderOpen(false)}
         itinerary={activeItinerary}
         toilets={verifiedRoute.report?.toilets}
+        restSpots={activeRestSpots}
         limitMinutes={preflightMinutes ?? null}
       />
     </div>

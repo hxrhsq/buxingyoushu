@@ -5,11 +5,13 @@ export type MapFeatureState = "upcoming" | "active" | "visited";
 export interface MapFeature {
   id: string;
   name: string;
-  /** start = 已核验行程的固定起点，只有真实地图需要区分它 */
-  kind: "poi" | "metro" | "start";
+  /** start = 固定起点；rest = 沿途休息点小图标（不参与站点选中与视野强缩放） */
+  kind: "poi" | "metro" | "start" | "rest";
   position: LatLng;
-  /** 行程顺序，从 1 开始；地铁站不排序 */
+  /** 行程顺序，从 1 开始；地铁站与休息点不排序 */
   order?: number;
+  /** 休息点提示文案（如类别或「中途可歇」） */
+  subtitle?: string;
   state: MapFeatureState;
 }
 

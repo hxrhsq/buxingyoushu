@@ -1,6 +1,7 @@
 import { formatDistance, formatMinutes } from "@/lib/format";
 import { formatHangzhouDateTime } from "@/lib/hangzhou-time";
 import { AgentPanel } from "@/components/AgentPanel";
+import { MidLegRestNode, StopRestSpotLine } from "@/components/RestSpotNote";
 import { StopPhoto } from "@/components/StopPhoto";
 import { StopToiletLine } from "@/components/ToiletNote";
 import { QrCodeLink } from "@/components/QrCodeLink";
@@ -13,6 +14,7 @@ import type {
   CandidateMatch,
   DatumConclusion,
   MatchStatus,
+  RestSpotLookup,
   RouteStart,
   ToiletLookup,
   VerifiedItinerary,
@@ -51,6 +53,7 @@ export function VerifiedRoutePanel({
   route,
   categories,
   activeItinerary,
+  restSpots,
   routeAdjusted,
   jointRevision = null,
   onSelectCategories,
@@ -63,6 +66,8 @@ export function VerifiedRoutePanel({
   /** 界面上勾中的飞猪类别：候选池就是它，跟「重新发现」面板共用同一份勾选 */
   categories: FlyAiPoiCategory[];
   activeItinerary: VerifiedItinerary | null;
+  /** 当前生效行程对应的休息点（调整上限重解后由 /api/resolve 零调用更新） */
+  restSpots?: RestSpotLookup | null;
   routeAdjusted: boolean;
   /** 双方确认的正式版本号；非空时屏幕上这一份就是它，不再是单人调整结果 */
   jointRevision?: number | null;
@@ -74,6 +79,7 @@ export function VerifiedRoutePanel({
 }) {
   const loading = route.phase === "loading";
   const report = route.report;
+  const effectiveRestSpots = restSpots ?? report?.restSpots ?? null;
   // 主界面只有一份「当前生效路线」：智能体调整过就显示调整后的，与左侧地图完全一致。
   const shownItinerary = activeItinerary ?? report?.itinerary ?? null;
   const official = jointRevision !== null && shownItinerary !== null;
@@ -132,7 +138,7 @@ export function VerifiedRoutePanel({
               以下是按你定的条件（全程能走多久、每站停留多久）重新排的当前生效路线，与地图一致；原始核验记录保留在「核验明细」页。
             </p>
           ) : null}
-          <Itinerary itinerary={shownItinerary} selectedStopId={selectedStopId} arrivedStopIds={arrivedStopIds} onSelectStop={onSelectStop} agent={agent} toilets={report?.toilets} />
+          <Itinerary itinerary={shownItinerary} selectedStopId={selectedStopId} arrivedStopIds={arrivedStopIds} onSelectStop={onSelectStop} agent={agent} toilets={report?.toilets} restSpots={effectiveRestSpots} />
         </>
       )}
 
@@ -286,6 +292,7 @@ function Itinerary({
   onSelectStop,
   agent,
   toilets,
+  restSpots,
 }: {
   itinerary: VerifiedItinerary;
   selectedStopId: string | null;
@@ -294,6 +301,7 @@ function Itinerary({
   /** 「我到了」内嵌在每一站，需要能触发讲解 */
   agent: AgentController;
   toilets?: ToiletLookup | null;
+  restSpots?: RestSpotLookup | null;
 }) {
   const arrived = new Set(arrivedStopIds);
   return (
@@ -370,6 +378,7 @@ function Itinerary({
                       · 约 {leg.durationMinutes} 分钟
                     </span>
                   </p>
+                  <MidLegRestNode lookup={restSpots} legIndex={index} />
                   {leg.steps && leg.steps.length > 0 && (
                     <details className="mt-1.5 ml-1 text-[11px] text-ink-500">
                       <summary className="cursor-pointer select-none text-brand-700">
@@ -455,6 +464,7 @@ function Itinerary({
                     </div>
 
                     <StopToiletLine lookup={toilets} stopName={stop.name} />
+                    <StopRestSpotLine lookup={restSpots} stopId={stop.flyaiId} stopName={stop.name} />
                   </div>
                 </div>
 

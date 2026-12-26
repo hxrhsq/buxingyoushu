@@ -120,9 +120,13 @@ export function MockSvgMap({
       {features.map((feature) => {
         const { x, y } = projection.project(feature.position);
         const isActive = feature.id === activeFeatureId;
-        return feature.kind === "metro" ? (
-          <MetroMarker key={feature.id} x={x} y={y} feature={feature} />
-        ) : (
+        if (feature.kind === "metro") {
+          return <MetroMarker key={feature.id} x={x} y={y} feature={feature} />;
+        }
+        if (feature.kind === "rest") {
+          return <RestMarker key={feature.id} x={x} y={y} feature={feature} />;
+        }
+        return (
           <PoiMarker
             key={feature.id}
             x={x}
@@ -134,6 +138,26 @@ export function MockSvgMap({
         );
       })}
     </svg>
+  );
+}
+
+function RestMarker({
+  x,
+  y,
+  feature,
+}: {
+  x: number;
+  y: number;
+  feature: MapFeature;
+}) {
+  return (
+    <g>
+      <title>{feature.subtitle ? `${feature.name}（${feature.subtitle}）` : feature.name}</title>
+      <circle cx={x} cy={y} r="1.45" fill="#ecfdf5" stroke="#059669" strokeWidth="0.45" />
+      <text x={x} y={y + 0.55} textAnchor="middle" fontSize="1.45" fontWeight="700" className="fill-[#047857]">
+        歇
+      </text>
+    </g>
   );
 }
 

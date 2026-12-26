@@ -1,4 +1,5 @@
 import { canExecuteSolo, solveSolo, SOLO_MIN_STOPS, type SoloConstraints } from "@/lib/negotiation/solo";
+import { matchItineraryRestSpots } from "@/lib/rest-spots";
 import { amapCounters } from "@/lib/server/amap";
 import { getFactSet } from "@/lib/server/facts";
 import { readBoundedJson, shortId } from "@/lib/server/plan-http";
@@ -148,6 +149,13 @@ export async function POST(request: Request) {
   }
 
   const execution = canExecuteSolo(solve.solve.best, constraints);
+  const restSpots =
+    facts.restPool?.length && solve.solve.best
+      ? matchItineraryRestSpots(facts.cityName, solve.solve.best, facts.restPool, {
+          newCalls: 0,
+          fromCache: true,
+        })
+      : null;
 
   return Response.json({
     ok: true,
@@ -155,6 +163,7 @@ export async function POST(request: Request) {
     constraints,
     explanation: solve.explanation,
     execution,
+    restSpots,
     cost: { newAmapCalls: newCalls },
     facts: {
       factsId: facts.factsId,
