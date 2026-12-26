@@ -4,6 +4,8 @@ import type { CandidateMatch, RouteStart, WalkingLeg } from "@/lib/types";
 import { SIMULATED_STAY_MINUTES } from "@/lib/verification";
 import { FACT_START_KEY, type FactEntry, type FactSet, type FactStop } from "@/lib/negotiation/types";
 
+import type { RestPoolPoi } from "@/lib/rest-spots";
+
 if (typeof window !== "undefined") {
   throw new Error("lib/server/facts 只能在 Next.js 服务端加载。");
 }
@@ -64,6 +66,7 @@ export function buildFactSet(input: {
   matches: CandidateMatch[];
   legs: Map<string, WalkingLeg>;
   failedKeys: string[];
+  restPool?: RestPoolPoi[];
 }): FactSet {
   const measuredAt = new Date().toISOString();
   const routable = input.matches.filter((match) => match.routable && match.routablePosition);
@@ -101,6 +104,7 @@ export function buildFactSet(input: {
     pool,
     legs,
     failedPairs: input.failedKeys.filter((key) => !legs[key]),
+    ...(input.restPool ? { restPool: input.restPool } : {}),
     measuredAt,
   };
 }

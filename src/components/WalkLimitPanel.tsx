@@ -1,14 +1,17 @@
 "use client";
 import { useCallback, useState } from "react";
-import type { VerifiedItinerary } from "@/lib/types";
+import type { RestSpotLookup, VerifiedItinerary } from "@/lib/types";
 import {
+  DEFAULT_PACE_MULTIPLIER,
   DEFAULT_STAY_MINUTES,
+  PACE_OPTIONS,
   STAY_MINUTE_OPTIONS,
   WALK_MINUTE_OPTIONS,
   WALK_MINUTES_BASIS,
   billOf,
   minutesLabel,
   stayText,
+  type PaceMultiplier,
 } from "@/lib/walk-minutes";
 /**
  * 「爸妈全程一共能走多久」——亲情场景唯一露出的一条条件。
@@ -42,12 +45,14 @@ interface Explanation {
   withoutLimit: { totalWalkMeters: number; totalWalkMinutes: number; stopCount: number } | null;
   stayMinutes: number;
   stayNote: string | null;
+  paceMultiplier?: PaceMultiplier;
 }
 interface ResolveOk {
   ok: true;
   itinerary: VerifiedItinerary;
   explanation: Explanation;
   execution: { allowed: boolean; reason: string };
+  restSpots?: RestSpotLookup | null;
   cost: { newAmapCalls: number };
 }
 interface ResolveFail {
@@ -75,6 +80,7 @@ export function WalkLimitPanel({
   currentLongestSegmentMeters = null,
   selectedMinutes,
   selectedStay = DEFAULT_STAY_MINUTES,
+  selectedPace = DEFAULT_PACE_MULTIPLIER,
   showSegmentLimit = false,
   mustVisit = [],
   neverAccept = [],
@@ -93,6 +99,8 @@ export function WalkLimitPanel({
   selectedMinutes?: number | null;
   /** 当前的每站停留分钟（D2 开放的唯一第二档调节），默认 30 */
   selectedStay?: number;
+  /** 爸妈步速档位（1 = 高德原预计，1.3 = 偏慢，1.5 = 慢行），本地重算 0 调用 */
+  selectedPace?: PaceMultiplier;
   /**
    * 「一口气最多走多远」这一条目前不对用户露出（产品决定只保留一条）。
    * 求解器与接口仍支持单段上限，把它设为 true 就能原样恢复。
@@ -103,11 +111,18 @@ export function WalkLimitPanel({
   neverAccept?: string[];
   onResolved?: (
     itinerary: VerifiedItinerary,
-    applied: { maxWalkMinutes: number | null | undefined; stayMinutes: number; maxSegmentMeters: number | null },
+    applied: {
+      maxWalkMinutes: number | null | undefined;
+      stayMinutes: number;
+      maxSegmentMeters: number | null;
+      paceMultiplier: PaceMultiplier;
+    },
+    restSpots?: RestSpotLookup | null,
   ) => void;
 }) {
   const [active, setActive] = useState<number | null | undefined>(selectedMinutes);
   const [activeStay, setActiveStay] = useState<number>(selectedStay);
+  const [activePace, setActivePace] = useState<PaceMultiplier>(selectedPace);
   const [activeSegment, setActiveSegment] = useState<number | null | undefined>(undefined);
   const [result, setResult] = useState<ResolveOk | null>(null);
   const [failure, setFailure] = useState<ResolveFail | null>(null);
@@ -115,10 +130,15 @@ export function WalkLimitPanel({
   const [error, setError] = useState<string | null>(null);
   const resolve = useCallback(
     /**
-     * minutes 保留三态：undefined = 用户还没答（只改停留时不能把它变成「不确定」），null = 不确定，数字 = 分钟。
+     * minutes 保留三态：undefined = 用户还没答（只改停留或步速时不能把它变成「不确定」），null = 不确定，数字 = 分钟。
      * 发给服务端时 undefined 与 null 都是「不设上限」。
      */
-    async (minutes: number | null | undefined, stay: number, segmentMeters?: number | null) => {
+    async (
+      minutes: number | null | undefined,
+      stay: number,
+      segmentMeters?: number | null,
+      pace: PaceMultiplier = activePace,
+    ) => {
       if (!factsId) {
         setError("还没有可复用的事实集，请先生成一次路线。");
         return;
@@ -128,6 +148,7 @@ export function WalkLimitPanel({
       setFailure(null);
       setActive(minutes);
       setActiveStay(stay);
+      setActivePace(pace);
       if (segmentMeters !== undefined) setActiveSegment(segmentMeters);
       try {
         const response = await fetch(RESOLVE_ENDPOINT, {
@@ -137,6 +158,7 @@ export function WalkLimitPanel({
             factsId,
             maxTotalMinutes: minutes ?? null,
             stayMinutes: stay,
+            paceMultiplier: pace,
             ...(segmentMeters !== undefined ? { maxSegmentMeters: segmentMeters } : {}),
             mustVisit,
             neverAccept,
@@ -149,14 +171,20 @@ export function WalkLimitPanel({
           return;
         }
         if (body && "ok" in body && body.ok) {
-          setResult(body as ResolveOk);
+          const okBody = body as ResolveOk;
+          setResult(okBody);
           setFailure(null);
-          onResolved?.((body as ResolveOk).itinerary, {
-            maxWalkMinutes: minutes,
-            stayMinutes: stay,
-            // 单段档位在调用处显式传入；未传时表示「不改单段」，回填 null 让上层知道当前没设这条限制
-            maxSegmentMeters: segmentMeters !== undefined ? segmentMeters : null,
-          });
+          onResolved?.(
+            okBody.itinerary,
+            {
+              maxWalkMinutes: minutes,
+              stayMinutes: stay,
+              // 单段档位在调用处显式传入；未传时表示「不改单段」，回填 null 让上层知道当前没设这条限制
+              maxSegmentMeters: segmentMeters !== undefined ? segmentMeters : null,
+              paceMultiplier: pace,
+            },
+            okBody.restSpots ?? null,
+          );
         } else {
           setFailure(body as ResolveFail);
           setResult(null);
@@ -167,7 +195,7 @@ export function WalkLimitPanel({
         setBusy(false);
       }
     },
-    [factsId, mustVisit, neverAccept, onResolved],
+    [activePace, factsId, mustVisit, neverAccept, onResolved],
   );
   return (
     <section className="rounded-2xl border border-line bg-card p-3.5 shadow-card" aria-label="爸妈能走多久">
@@ -200,7 +228,7 @@ export function WalkLimitPanel({
               key={option.label}
               type="button"
               disabled={busy || !factsId}
-              onClick={() => void resolve(option.minutes, activeStay)}
+              onClick={() => void resolve(option.minutes, activeStay, activeSegment, activePace)}
               className={`flex min-w-[72px] flex-1 flex-col rounded-xl border px-3 py-2 text-left transition ${
                 selected
                   ? "border-brand-600 bg-brand-600/10 text-brand-700"
@@ -224,7 +252,7 @@ export function WalkLimitPanel({
               type="button"
               disabled={busy || !factsId}
               aria-pressed={selected}
-              onClick={() => void resolve(active, stay)}
+              onClick={() => void resolve(active, stay, activeSegment, activePace)}
               className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
                 selected
                   ? "border-brand-600 bg-brand-600/10 text-brand-700"
@@ -236,6 +264,30 @@ export function WalkLimitPanel({
           );
         })}
         <span className="text-[10px] text-ink-400">缓冲 20 分钟固定</span>
+      </div>
+      {/* 爸妈步速档位：基于高德已实测秒数纯本地换算，0 新增高德调用 */}
+      <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="爸妈步速">
+        <span className="text-[11px] font-medium text-ink-600">爸妈步速</span>
+        {PACE_OPTIONS.map((option) => {
+          const selected = activePace === option.value && !error;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              disabled={busy || !factsId}
+              aria-pressed={selected}
+              onClick={() => void resolve(active, activeStay, activeSegment, option.value)}
+              className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+                selected
+                  ? "border-brand-600 bg-brand-600/10 text-brand-700"
+                  : "border-line bg-paper text-ink-700 hover:border-brand-600/40"
+              } ${busy || !factsId ? "opacity-50" : ""}`}
+            >
+              {option.label}
+              <span className="ml-1 text-[9.5px] font-normal text-ink-400">{option.sub}</span>
+            </button>
+          );
+        })}
       </div>
       {/* 单段上限：产品上先不露出（showSegmentLimit 默认 false）。总量够短，也可能中间有一段走不动，需要时再打开。 */}
       {showSegmentLimit && currentLongestSegmentMeters !== null && currentLongestSegmentMeters > 0 && (
@@ -252,7 +304,7 @@ export function WalkLimitPanel({
                   key={option.label}
                   type="button"
                   disabled={busy || !factsId}
-                  onClick={() => void resolve(active, activeStay, option.meters)}
+                  onClick={() => void resolve(active, activeStay, option.meters, activePace)}
                   className={`flex min-w-[70px] flex-1 flex-col rounded-lg border px-2 py-1.5 text-left transition ${
                     selected ? "border-brand-600 bg-brand-600/10 text-brand-700" : "border-line bg-card text-ink-700"
                   } ${busy || !factsId ? "opacity-50" : ""}`}
@@ -280,14 +332,17 @@ export function WalkLimitPanel({
           </p>
           {(() => {
             const bill = billOf(result.itinerary);
+            const appliedPace = result.explanation.paceMultiplier ?? activePace;
             return (
               <p className="mt-1 text-[10.5px] leading-relaxed text-ink-600" data-testid="resolve-bill">
-                合计 {bill.total} / {bill.budget} 分钟 = 步行 {bill.walk} 分钟（高德实测）＋ 停留 {stayText(bill)}（模拟）＋ 缓冲 {bill.buffer} 分钟（固定）
+                合计 {bill.total} / {bill.budget} 分钟 = 步行 {bill.walk} 分钟（
+                {appliedPace > 1 ? `高德实测 × ${appliedPace} 慢速换算` : "高德实测"}
+                ）＋ 停留 {stayText(bill)}（模拟）＋ 缓冲 {bill.buffer} 分钟（固定）
               </p>
             );
           })()}
           {result.explanation.stayNote && (
-            <p className="mt-0.5 text-[10.5px] leading-relaxed text-ink-500">· {result.explanation.stayNote}</p>
+            <p className="mt-0.5 text-[10px] leading-relaxed text-ink-500">· {result.explanation.stayNote}</p>
           )}
           <p className="mt-0.5 text-[10px] text-ink-400">
             本次重解新增高德调用：{result.cost.newAmapCalls} 次
@@ -303,12 +358,12 @@ export function WalkLimitPanel({
             </ul>
           )}
           {result.explanation.keptBecauseMust.length > 0 && (
-            <p className="mt-1.5 text-[10.5px] text-ink-500">
+            <p className="mt-1.5 text-[10px] text-ink-500">
               · 你点名要去的：{result.explanation.keptBecauseMust.join("、")}
             </p>
           )}
           {!result.execution.allowed && (
-            <p className="mt-1.5 text-[10.5px] text-red-600">暂不能执行：{result.execution.reason}</p>
+            <p className="mt-1.5 text-[10px] text-red-600">暂不能执行：{result.execution.reason}</p>
           )}
         </div>
       )}
@@ -322,7 +377,7 @@ export function WalkLimitPanel({
           {failure.suggestion && (
             <button
               type="button"
-              onClick={() => void resolve(failure.suggestion!.maxWalkMinutes, activeStay)}
+              onClick={() => void resolve(failure.suggestion!.maxWalkMinutes, activeStay, activeSegment, activePace)}
               className="mt-1.5 rounded-lg border border-line bg-paper px-2 py-1 text-[10.5px] text-brand-700"
             >
               按 {minutesLabel(failure.suggestion.maxWalkMinutes)} 再试（可排 {failure.suggestion.stopCount} 站）

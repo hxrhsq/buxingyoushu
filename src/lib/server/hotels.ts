@@ -11,7 +11,7 @@ if (typeof window !== "undefined") {
 /** 只推荐 3 家：够选，也把每家一次的步行实测控制在 3 次以内。 */
 const HOTEL_COUNT = 3;
 const CACHE_TTL_MS = 10 * 60 * 1000;
-const HOURLY_FLYAI_CAP = 6;
+const HOURLY_FLYAI_CAP = 30;
 const HOUR_MS = 60 * 60 * 1000;
 
 const cache = new Map<string, { at: number; result: HotelsResult }>();

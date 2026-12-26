@@ -1,5 +1,5 @@
 import type { MapFeature, MapFeatureState, MapRouteLine } from "@/components/map/types";
-import type { LatLng, VerifiedItinerary, WalkingLeg } from "@/lib/types";
+import type { LatLng, RestSpotLookup, VerifiedItinerary, WalkingLeg } from "@/lib/types";
 
 export const START_FEATURE_ID = "amap-start";
 export const GEOMETRY_ENDPOINT = "/api/route-geometry";
@@ -27,6 +27,7 @@ export function buildVerifiedScene(
   arrivedStopIds: string[],
   activeStopId: string | null,
   geometry: Record<string, LatLng[]> = {},
+  restSpots?: RestSpotLookup | null,
 ): MapScene {
   const arrived = new Set(arrivedStopIds);
 
@@ -55,6 +56,39 @@ export function buildVerifiedScene(
       };
     }),
   ];
+
+  if (restSpots) {
+    const addedRestIds = new Set<string>();
+    const pushRest = (amapId: string, name: string, position: LatLng, subtitle: string) => {
+      if (!amapId || addedRestIds.has(amapId)) return;
+      addedRestIds.add(amapId);
+      features.push({
+        id: `rest-${amapId}`,
+        name,
+        kind: "rest",
+        position,
+        subtitle,
+        state: "upcoming",
+      });
+    };
+    // 优先标出长路段中途休息点，再标出各站最高分休息点，同一地点不重复打点
+    for (const item of restSpots.byLeg) {
+      pushRest(
+        item.primary.amapId,
+        item.primary.name,
+        item.primary.position,
+        `中途可歇 · ${item.primary.categoryLabel} · 离路线约 ${item.primary.straightLineMeters} 米`,
+      );
+    }
+    for (const item of restSpots.byStop) {
+      pushRest(
+        item.primary.amapId,
+        item.primary.name,
+        item.primary.position,
+        `附近可歇 · ${item.primary.categoryLabel} · 直线约 ${item.primary.straightLineMeters} 米`,
+      );
+    }
+  }
 
   const routeLines: MapRouteLine[] = [];
   const undrawnLegs: string[] = [];

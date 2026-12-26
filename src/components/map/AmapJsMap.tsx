@@ -84,19 +84,38 @@ const TONE = {
   visited: { background: "#0d9488", color: "#ffffff", label: "" },
   active: { background: "#f59e0b", color: "#ffffff", label: "" },
   upcoming: { background: "#ffffff", color: "#334155", label: "" },
+  rest: { background: "#ecfdf5", color: "#047857", label: "歇" },
 } as const;
 
 function toneOf(feature: MapFeature): keyof typeof TONE {
   if (feature.kind === "start") return "start";
+  if (feature.kind === "rest") return "rest";
   if (feature.state === "active") return "active";
   if (feature.state === "visited") return "visited";
   return "upcoming";
 }
 
 function markerHtml(feature: MapFeature): string {
-  const tone = TONE[toneOf(feature)];
+  const toneKey = toneOf(feature);
+  const tone = TONE[toneKey];
+  if (feature.kind === "rest") {
+    const labelText = feature.subtitle ? `${feature.name}（${feature.subtitle}）` : feature.name;
+    return (
+      '<div aria-label="' +
+      escapeHtml(`歇 ${labelText}`) +
+      '" title="' +
+      escapeHtml(labelText) +
+      '" style="display:flex;flex-direction:column;align-items:center;gap:1px;font-family:ui-sans-serif,system-ui;">' +
+      `<span style="display:grid;place-items:center;width:18px;height:18px;border-radius:9999px;` +
+      `font-size:10px;font-weight:700;line-height:1;background:${tone.background};color:${tone.color};border:1.5px solid #34d399;">${tone.label}</span>` +
+      `<span style="max-width:84px;padding:0px 4px;border-radius:5px;background:rgba(236,253,245,.92);` +
+      `font-size:9px;font-weight:500;color:#065f46;border:1px solid rgba(52,211,153,.4);` +
+      `white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(feature.name)}</span>` +
+      "</div>"
+    );
+  }
   const badge = feature.kind === "start" ? tone.label : String(feature.order ?? "");
-  const ring = toneOf(feature) === "active" ? "box-shadow:0 0 0 3px rgba(245,158,11,.35);" : "";
+  const ring = toneKey === "active" ? "box-shadow:0 0 0 3px rgba(245,158,11,.35);" : "";
   const border = tone.background === "#ffffff" ? "border:1.5px solid #94a3b8;" : "";
   // 标记内容会被高德当 HTML 注入，补上 role/aria-label 后读屏和自动化才认得出这是个按钮。
   return (
@@ -106,7 +125,7 @@ function markerHtml(feature: MapFeature): string {
     `<span style="display:grid;place-items:center;width:22px;height:22px;border-radius:9999px;` +
     `font-size:11px;font-weight:700;line-height:1;background:${tone.background};color:${tone.color};${border}${ring}">${badge}</span>` +
     `<span style="max-width:96px;padding:1px 5px;border-radius:6px;background:rgba(255,255,255,.92);` +
-    `font-size:10px;font-weight:${toneOf(feature) === "active" ? 700 : 500};color:#111827;` +
+    `font-size:10px;font-weight:${toneKey === "active" ? 700 : 500};color:#111827;` +
     `white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(feature.name)}</span>` +
     "</div>"
   );
@@ -145,6 +164,7 @@ export function AmapJsMap({
   const holderRef = useRef<HTMLDivElement | null>(null);
   const sdkRef = useRef<{ sdk: AMapSdk; map: AMapMapInstance } | null>(null);
   const overlaysRef = useRef<AMapOverlay[]>([]);
+  const fitOverlaysRef = useRef<AMapOverlay[]>([]);
   const fittedSignature = useRef<string>("");
   const pendingFitRef = useRef(false);
   /** 上一次「为这一站居中过」是谁：只有它真的变了才再居中一次 */
@@ -166,11 +186,12 @@ export function AmapJsMap({
   const fitToOverlays = useCallback(() => {
     const engine = sdkRef.current;
     const holder = holderRef.current;
-    if (!engine || !holder || holder.clientHeight < 120 || overlaysRef.current.length === 0) {
+    const targets = fitOverlaysRef.current.length ? fitOverlaysRef.current : overlaysRef.current;
+    if (!engine || !holder || holder.clientHeight < 120 || targets.length === 0) {
       return false;
     }
     engine.map.resize?.();
-    engine.map.setFitView(overlaysRef.current, false, FIT_PADDING);
+    engine.map.setFitView(targets, false, FIT_PADDING);
     fittedSizeRef.current = { width: holder.clientWidth, height: holder.clientHeight };
     return true;
   }, []);
@@ -232,6 +253,7 @@ export function AmapJsMap({
     return () => {
       disposed = true;
       overlaysRef.current = [];
+      fitOverlaysRef.current = [];
       sdkRef.current = null;
       // 销毁实例会连带清掉所有覆盖物，这是防止残留的唯一出口
       map?.destroy();
@@ -250,24 +272,25 @@ export function AmapJsMap({
     overlaysRef.current = [];
 
     const next: AMapOverlay[] = [];
+    const fitTargets: AMapOverlay[] = [];
 
     for (const line of routeLines) {
       if (line.points.length < 2) continue;
-      next.push(
-        new sdk.Polyline({
-          path: line.points.map((point) => new sdk.LngLat(point.lng, point.lat)),
-          strokeColor: line.state === "walked" ? "#0d9488" : "#4b5563",
-          strokeWeight: line.state === "walked" ? 6 : 5,
-          strokeOpacity: line.state === "walked" ? 0.95 : 0.75,
-          strokeStyle: line.state === "walked" ? "solid" : "dashed",
-          isOutline: true,
-          outlineColor: "#ffffff",
-          lineJoin: "round",
-          lineCap: "round",
-          showDir: line.state === "upcoming",
-          zIndex: 40,
-        }),
-      );
+      const polyline = new sdk.Polyline({
+        path: line.points.map((point) => new sdk.LngLat(point.lng, point.lat)),
+        strokeColor: line.state === "walked" ? "#0d9488" : "#4b5563",
+        strokeWeight: line.state === "walked" ? 6 : 5,
+        strokeOpacity: line.state === "walked" ? 0.95 : 0.75,
+        strokeStyle: line.state === "walked" ? "solid" : "dashed",
+        isOutline: true,
+        outlineColor: "#ffffff",
+        lineJoin: "round",
+        lineCap: "round",
+        showDir: line.state === "upcoming",
+        zIndex: 40,
+      });
+      next.push(polyline);
+      fitTargets.push(polyline);
     }
 
     for (const feature of features) {
@@ -275,17 +298,19 @@ export function AmapJsMap({
         position: new sdk.LngLat(feature.position.lng, feature.position.lat),
         content: markerHtml(feature),
         anchor: "center",
-        title: feature.name,
-        zIndex: toneOf(feature) === "active" ? 130 : 110,
+        title: feature.subtitle ? `${feature.name}（${feature.subtitle}）` : feature.name,
+        zIndex: feature.kind === "rest" ? 90 : toneOf(feature) === "active" ? 130 : 110,
       });
-      if (feature.kind !== "start" && feature.kind !== "metro") {
+      if (feature.kind !== "start" && feature.kind !== "metro" && feature.kind !== "rest") {
         marker.on("click", () => onSelectFeature(feature.id));
       }
       next.push(marker);
+      if (feature.kind !== "rest") fitTargets.push(marker);
     }
 
     map.add(next);
     overlaysRef.current = next;
+    fitOverlaysRef.current = fitTargets;
   }, [features, fitToOverlays, onSelectFeature, phase, routeLines]);
 
   // 3. 视野只有一条规则：整条路线换了就全览，单纯换了选中的站才居中。
@@ -295,7 +320,10 @@ export function AmapJsMap({
   useEffect(() => {
     const engine = sdkRef.current;
     if (!engine || phase !== "ready") return;
-    const signature = features.map((feature) => feature.id).join("|");
+    const signature = features
+      .filter((feature) => feature.kind !== "rest")
+      .map((feature) => feature.id)
+      .join("|");
     if (signature !== fittedSignature.current) {
       fittedSignature.current = signature;
       lastPannedRef.current = activeFeatureId;

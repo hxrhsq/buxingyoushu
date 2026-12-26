@@ -16,7 +16,7 @@ if (typeof window !== "undefined") {
 /** 命中缓存就不发真实请求：同一城市+类别 2 小时内只花一次钱。 */
 const CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 /** 每小时最多真实 spawn 多少次 CLI，防止连点或多标签页刷出费用。 */
-const HOURLY_CALL_CAP = 24;
+const HOURLY_CALL_CAP = 30;
 const HOUR_MS = 60 * 60 * 1000;
 
 interface CacheEntry {
