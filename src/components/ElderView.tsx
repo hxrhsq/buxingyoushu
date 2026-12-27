@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { buildElderSpeechSegments, formatElderShareText } from "@/lib/elder-export";
 import { amapWalkNavUrl } from "@/lib/geo";
+import { computeReturnStraightLineMeters } from "@/lib/route-progress";
 import type { RestSpotLookup, ToiletLookup, VerifiedItinerary } from "@/lib/types";
 import {
   DEFAULT_PACE_MULTIPLIER,
@@ -414,6 +415,33 @@ export function ElderView({
               })}
             </ol>
 
+            {(() => {
+              const returnMeters = computeReturnStraightLineMeters(itinerary);
+              if (returnMeters === null) return null;
+              return (
+                <div
+                  className="mt-5 rounded-2xl border-2 border-amber-200 bg-amber-50/70 px-4 py-4 text-amber-950"
+                  style={{ fontSize: px(20), lineHeight: 1.6 }}
+                >
+                  <p>
+                    终点距出发点「<strong>{itinerary.start.name}</strong>」直线约{" "}
+                    <strong>{returnMeters}</strong> 米（本路线不含回程，返程请预留体力或打车）。
+                  </p>
+                  <a
+                    href={amapWalkNavUrl({
+                      name: itinerary.start.name,
+                      position: itinerary.start.position,
+                    })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-2 inline-flex items-center font-semibold text-brand-700 underline underline-offset-4"
+                    style={{ fontSize: px(18) }}
+                  >
+                    高德导航回出发点 ↗
+                  </a>
+                </div>
+              );
+            })()}
           </>
         )}
       </div>

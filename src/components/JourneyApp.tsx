@@ -22,6 +22,7 @@ import { buildVerifiedScene } from "@/lib/map/verified-scene";
 import type { MapFeature, MapRouteLine } from "@/components/map/types";
 import { executableOfficial, resolveNegotiationLayout } from "@/lib/negotiation/official-view";
 import { parseCategories } from "@/lib/discovery";
+import { computeRouteProgress } from "@/lib/route-progress";
 import { HOME_CITIES, cityConfigOf } from "@/lib/verification";
 import { HotelCard } from "@/components/HotelCard";
 import {
@@ -110,6 +111,10 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
    */
   /** 首屏一句话里提到的地点，用户标成「必去 / 不去」后才成为条件 */
   const [placeConditions, setPlaceConditions] = useState<Record<string, "must" | "never">>({});
+  /** 单站卡片一键「跳过这站」累积的排除列表（复用 /api/resolve 的 neverAccept，0 新增高德调用） */
+  const [skippedStops, setSkippedStops] = useState<{ id: string; name: string }[]>([]);
+  const [skippingStopId, setSkippingStopId] = useState<string | null>(null);
+  const [skipNotice, setSkipNotice] = useState<string | null>(null);
   const preflightFactsId = verifiedRoute.report?.ok ? verifiedRoute.report.facts?.factsId ?? null : null;
   const previousFactsIdRef = useRef<string | null>(null);
   // 只有「已经有一份事实集，又换了一份新的」才作废旧重解与地点条件；首次核验成功不能误清空
@@ -118,6 +123,8 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
       setSoloOverride(null);
       setSoloRestSpots(null);
       setPlaceConditions({});
+      setSkippedStops([]);
+      setSkipNotice(null);
     }
     previousFactsIdRef.current = preflightFactsId;
   }, [preflightFactsId]);
@@ -148,8 +155,17 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
     }
     return { mustVisit, neverAccept, unmatched };
   }, [verifiedRoute.report, placeConditions]);
-  const conditionKey = `${placeResolution.mustVisit.join(",")}|${placeResolution.neverAccept.join(",")}`;
-  const hasPlaceConditions = placeResolution.mustVisit.length + placeResolution.neverAccept.length > 0;
+  const skippedIds = useMemo(() => skippedStops.map((item) => item.id), [skippedStops]);
+  const effectiveMustVisit = useMemo(
+    () => placeResolution.mustVisit.filter((id) => !skippedIds.includes(id)),
+    [placeResolution.mustVisit, skippedIds],
+  );
+  const effectiveNeverAccept = useMemo(
+    () => Array.from(new Set([...placeResolution.neverAccept, ...skippedIds])),
+    [placeResolution.neverAccept, skippedIds],
+  );
+  const conditionKey = `${effectiveMustVisit.join(",")}|${effectiveNeverAccept.join(",")}`;
+  const hasPlaceConditions = effectiveMustVisit.length + effectiveNeverAccept.length > 0;
   const placeNote = placeResolution.unmatched.length
     ? `你提到的${placeResolution.unmatched.join("、")}在这座城没找到或没通过核验，没有当成条件。`
     : null;
@@ -170,8 +186,9 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
             maxTotalMinutes: typeof preflightMinutes === "number" ? preflightMinutes : null,
             stayMinutes,
             paceMultiplier,
-            mustVisit: placeResolution.mustVisit,
-            neverAccept: placeResolution.neverAccept,
+            ...(segmentLimitMeters !== null ? { maxSegmentMeters: segmentLimitMeters } : {}),
+            mustVisit: effectiveMustVisit,
+            neverAccept: effectiveNeverAccept,
           }),
         });
         if (!response.ok) return;
@@ -194,9 +211,81 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
       }
     })();
     return () => { cancelled = true; };
-  }, [preflightFactsId, preflightMinutes, stayMinutes, paceMultiplier, conditionKey, hasPlaceConditions, placeResolution]);
+  }, [
+    preflightFactsId,
+    preflightMinutes,
+    stayMinutes,
+    paceMultiplier,
+    segmentLimitMeters,
+    conditionKey,
+    hasPlaceConditions,
+    effectiveMustVisit,
+    effectiveNeverAccept,
+  ]);
+
+  async function applySkippedList(
+    nextSkipped: { id: string; name: string }[],
+    busyKey: string,
+    failurePrefix: string,
+  ) {
+    if (!preflightFactsId || skippingStopId !== null) return;
+    setSkippingStopId(busyKey);
+    setSkipNotice(null);
+    const nextSkippedIds = nextSkipped.map((item) => item.id);
+    const nextMust = placeResolution.mustVisit.filter((id) => !nextSkippedIds.includes(id));
+    const nextNever = Array.from(new Set([...placeResolution.neverAccept, ...nextSkippedIds]));
+    const nextConditionKey = `${nextMust.join(",")}|${nextNever.join(",")}`;
+    try {
+      const response = await fetch("/api/resolve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          factsId: preflightFactsId,
+          maxTotalMinutes: typeof preflightMinutes === "number" ? preflightMinutes : null,
+          stayMinutes,
+          paceMultiplier,
+          ...(segmentLimitMeters !== null ? { maxSegmentMeters: segmentLimitMeters } : {}),
+          mustVisit: nextMust,
+          neverAccept: nextNever,
+        }),
+      });
+      const body = await response.json();
+      if (response.ok && body?.ok === true && body.itinerary) {
+        resolvedKeyRef.current = `${preflightFactsId}|${preflightMinutes}|${stayMinutes}|${paceMultiplier}|${nextConditionKey}`;
+        setSkippedStops(nextSkipped);
+        setSoloOverride(body.itinerary);
+        setSoloRestSpots(body.restSpots ?? null);
+        setPreflightNote(null);
+        setSkipNotice(null);
+      } else {
+        const reason = body?.reason || body?.error || "可用站点不足";
+        setSkipNotice(`${failurePrefix}（${String(reason).slice(0, 100)}），已保留当前路线。`);
+      }
+    } catch {
+      setSkipNotice(`${failurePrefix}（请求未完成），已保留当前路线。`);
+    } finally {
+      setSkippingStopId(null);
+    }
+  }
+
+  function handleSkipStop(stop: { flyaiId: string; name: string }) {
+    const nextSkipped = skippedStops.some((item) => item.id === stop.flyaiId)
+      ? skippedStops
+      : [...skippedStops, { id: stop.flyaiId, name: stop.name }];
+    void applySkippedList(nextSkipped, stop.flyaiId, `跳过「${stop.name}」后排不出可行路线`);
+  }
+
+  function handleRestoreSkipped(stopId?: string) {
+    const nextSkipped = stopId ? skippedStops.filter((item) => item.id !== stopId) : [];
+    void applySkippedList(nextSkipped, stopId ?? "__restore_all__", "恢复站点重排失败");
+  }
+
   // 调整过之后，核验面板显示的就是这一份；原始核验结果只在开发调试面板里保留。
   const routeAdjusted = activeItinerary !== null && activeItinerary !== (verifiedRoute.report?.itinerary ?? null);
+  const routeProgress = useMemo(
+    () => (activeItinerary ? computeRouteProgress(activeItinerary, agent.arrivedStopIds) : null),
+    [activeItinerary, agent.arrivedStopIds],
+  );
   const scene: "verified" | "demo" = activeItinerary ? "verified" : "demo";
   const geometry = useRouteGeometry(activeItinerary, jointRoute && plan.identity && official
     ? { planId: plan.identity.planId, token: plan.identity.token, officialRevision: official.revision }
@@ -241,6 +330,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
                 stops: activeItinerary.stops.length,
                 totalMinutes: activeItinerary.totalMinutes,
                 budgetMinutes: activeItinerary.budgetMinutes,
+                progress: routeProgress,
               }
             : null
         }
@@ -435,6 +525,12 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
                   arrivedStopIds={agent.arrivedStopIds}
                   onSelectStop={agent.selectStop}
                   agent={agent}
+                  skippedStops={skippedStops}
+                  skippingStopId={skippingStopId}
+                  skipNotice={skipNotice}
+                  onSkipStop={preflightFactsId && !jointRoute ? handleSkipStop : undefined}
+                  onRestoreSkipped={preflightFactsId && !jointRoute ? handleRestoreSkipped : undefined}
+                  onDismissSkipNotice={() => setSkipNotice(null)}
                 />
                 {activeItinerary?.stops?.[0] && (
                   <HotelCard
@@ -479,8 +575,8 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
                     selectedMinutes={preflightMinutes}
                     selectedStay={stayMinutes}
                     selectedPace={paceMultiplier}
-                    mustVisit={placeResolution.mustVisit}
-                    neverAccept={placeResolution.neverAccept}
+                    mustVisit={effectiveMustVisit}
+                    neverAccept={effectiveNeverAccept}
                     onResolved={(itinerary, applied, resolvedRestSpots) => {
                       setSoloOverride(itinerary);
                       if (resolvedRestSpots !== undefined) setSoloRestSpots(resolvedRestSpots);

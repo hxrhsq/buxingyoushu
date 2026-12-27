@@ -1,4 +1,5 @@
 import type { RestSpotLookup, ToiletLookup, VerifiedItinerary } from "@/lib/types";
+import { computeReturnStraightLineMeters } from "./route-progress.ts";
 import {
   DEFAULT_PACE_MULTIPLIER,
   minutesLabel,
@@ -54,6 +55,7 @@ export function formatElderShareText({
   const totalMin =
     itinerary.totalWalkMinutes + itinerary.totalStayMinutes + itinerary.bufferMinutes;
   const longest = legs.length ? Math.max(...legs.map((leg) => leg.distanceMeters)) : 0;
+  const returnMeters = computeReturnStraightLineMeters(itinerary);
   const paceNote =
     paceMultiplier > 1 ? `（按${paceLabel(paceMultiplier)}步速 ${paceMultiplier}× 换算）` : "";
 
@@ -108,6 +110,11 @@ export function formatElderShareText({
   });
 
   lines.push("");
+  if (returnMeters !== null) {
+    lines.push(
+      `返程提醒：终点距起点「${itinerary.start.name}」直线约 ${returnMeters} 米（本路线不含回程，返程请预留体力或打车）。`,
+    );
+  }
   lines.push(
     paceMultiplier > 1
       ? `注：步行距离与原始耗时来自高德路径规划，已按 ${paceMultiplier}× 慢速换算；休息点与厕所均为直线距离，开放与营业状态请以现场为准。`
@@ -134,6 +141,7 @@ export function buildElderSpeechSegments({
   const totalMin =
     itinerary.totalWalkMinutes + itinerary.totalStayMinutes + itinerary.bufferMinutes;
   const longest = legs.length ? Math.max(...legs.map((leg) => leg.distanceMeters)) : 0;
+  const returnMeters = computeReturnStraightLineMeters(itinerary);
 
   const paceSpeech =
     paceMultiplier > 1 ? `，这是按${paceLabel(paceMultiplier)}步速换算的时间` : "";
@@ -185,7 +193,13 @@ export function buildElderSpeechSegments({
     segments.push(parts.join(""));
   });
 
-  segments.push("播报完毕，休息点和商家营业情况请以现场为准，祝爸妈玩得舒心。");
+  const returnSpeech =
+    returnMeters !== null
+      ? `终点距离出发点直线约${returnMeters}米，返程请预留体力或打车。`
+      : "";
+  segments.push(
+    `${returnSpeech}播报完毕，休息点和商家营业情况请以现场为准，祝爸妈玩得舒心。`,
+  );
   return segments;
 }
 
