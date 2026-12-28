@@ -449,7 +449,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
                 <p className="mt-1 text-ink-500">{jointBlockReason}</p>
                 <a href="#joint-negotiation" onClick={() => { setTab("plan"); setPlanPage("advanced"); }} className="mt-2 inline-block text-brand-700 underline">查看双方条件并确认</a>
               </div>
-            ) : <PlanActionBar route={verifiedRoute} agent={agent} categories={discover.selected} itineraryCategories={itineraryCategories} jointLocked={jointRoute !== null} preflightMinutes={preflightMinutes} onPreflightChange={setPreflightMinutes} placeConditions={placeConditions} onTogglePlaceCondition={togglePlaceCondition} startKeyword={customStartKeyword.trim() || undefined} cityName={journey.context.city} stayMinutes={stayMinutes} />}
+            ) : <PlanActionBar route={verifiedRoute} agent={agent} activeItinerary={activeItinerary} categories={discover.selected} itineraryCategories={itineraryCategories} jointLocked={jointRoute !== null} preflightMinutes={preflightMinutes} onPreflightChange={setPreflightMinutes} placeConditions={placeConditions} onTogglePlaceCondition={togglePlaceCondition} startKeyword={customStartKeyword.trim() || undefined} cityName={journey.context.city} stayMinutes={stayMinutes} />}
           </div>
 
           {/* 右栏最顶部：分页 + 大字版入口。右栏只有 25rem，横排放不下，改成两行。 */}
@@ -553,6 +553,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
                 {/* 体力评估器：两条约束的「预算 vs 已用」进度条，先给结论再给调节项 */}
                 <StaminaMeter
                   usedMinutes={activeItinerary?.totalMinutes ?? null}
+                  usedWalkMinutes={activeItinerary?.totalWalkMinutes ?? null}
                   minuteLimit={preflightMinutes ?? null}
                   usedSegmentMeters={
                     activeItinerary?.legs?.length

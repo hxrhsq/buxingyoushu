@@ -42,7 +42,9 @@ interface AgentSnapshot {
   pickedStopId: string | null;
   arrivedStopIds: string[];
   arrival: ExploreResponse | null;
-  adjustment: AdjustResponse | null;
+  /** 按站点 id 缓存已成功生成的讲解，切站回看不再重复花百炼调用 */
+  arrivalsByStop?: Record<string, ExploreResponse>;
+  adjustment?: AdjustResponse | null;
 }
 
 /**
@@ -67,6 +69,7 @@ export function useAgent(
   const [pickedOverride, setPickedStopId] = useState<string | null>(null);
   const [arrived, setArrived] = useState<AgentState>({ phase: "idle", error: null, stopId: null });
   const [arrivalOverride, setArrival] = useState<ExploreResponse | null>(null);
+  const [arrivalsMapOverride, setArrivalsMap] = useState<Record<string, ExploreResponse>>({});
   const [status, setStatus] = useState<AgentServerStatus | null>(null);
   /** 用户在本轮里手动确认过到达的站点（flyaiId）。只是模拟到达，不是真实 GPS。 */
   const [arrivedOverride, setArrivedStopIds] = useState<string[]>([]);
@@ -89,17 +92,55 @@ export function useAgent(
   const token = tokenOverride ?? snapshot?.token ?? null;
   const pickedStopId = pickedOverride ?? snapshot?.pickedStopId ?? null;
 
-  const reportKey = report?.itinerary?.stops.map((stop) => stop.flyaiId).join(",") ?? "";
   // 「少走一点」入口已删除（D1）：不再从刷新前的快照里恢复智能体给的调整路线，
   // 否则一份不遵守用户分钟条件的旧路线会悄悄变成「当前生效路线」。
   const activeItinerary = executionBlocked ? null : (plan?.itinerary ?? report?.itinerary ?? null);
   const stops = activeItinerary?.stops ?? [];
-  const narrationStops = stops.length ? stops : (report?.itinerary?.stops ?? []);
+  const narrationStops = useMemo(
+    () => (activeItinerary?.stops?.length ? activeItinerary.stops : (report?.itinerary?.stops ?? [])),
+    [activeItinerary, report],
+  );
   const anyArrival = arrivalOverride ?? (snapshot?.arrival?.ok ? snapshot.arrival : null);
   const arrival =
     !executionBlocked && anyArrival && anyArrival.stopName && narrationStops.some((stop) => stop.name === anyArrival.stopName)
       ? anyArrival
       : null;
+
+  const arrivalsByStop = useMemo(() => {
+    if (executionBlocked) return {} as Record<string, ExploreResponse>;
+    const validIds = new Set(narrationStops.map((stop) => stop.flyaiId));
+    const merged: Record<string, ExploreResponse> = {};
+    const fromSnapshot = snapshot?.arrivalsByStop ?? {};
+    for (const [id, entry] of Object.entries(fromSnapshot)) {
+      if (validIds.has(id) && entry?.ok && entry.narration) merged[id] = entry;
+    }
+    for (const [id, entry] of Object.entries(arrivalsMapOverride)) {
+      if (validIds.has(id) && entry?.ok && entry.narration) merged[id] = entry;
+    }
+    if (arrival?.ok && arrival.stopName) {
+      const matchedStop = narrationStops.find((stop) => stop.name === arrival.stopName);
+      if (matchedStop && !merged[matchedStop.flyaiId]) {
+        merged[matchedStop.flyaiId] = arrival;
+      }
+    }
+    return merged;
+  }, [arrival, arrivalsMapOverride, executionBlocked, narrationStops, snapshot]);
+
+  const arrivalForStop = useCallback(
+    (stopId: string | null, stopName: string | null = null): ExploreResponse | null => {
+      if (executionBlocked) return null;
+      if (stopId && arrivalsByStop[stopId]) return arrivalsByStop[stopId];
+      if (stopName && arrival?.stopName === stopName) return arrival;
+      if (stopName) {
+        for (const entry of Object.values(arrivalsByStop)) {
+          if (entry.stopName === stopName) return entry;
+        }
+      }
+      return null;
+    },
+    [arrival, arrivalsByStop, executionBlocked],
+  );
+
   const arrivedStopIds = useMemo(() => {
     const all = arrivedOverride.length ? arrivedOverride : (snapshot?.arrivedStopIds ?? []);
     const ids = new Set((activeItinerary?.stops ?? []).map((stop) => stop.flyaiId));
@@ -119,15 +160,17 @@ export function useAgent(
 
   // 到达过的站列表每次渲染都是新数组，所以用内容当依赖，避免写入效果每帧都跑一遍
   const arrivedKey = arrivedStopIds.join(",");
+  const cachedIdsKey = Object.keys(arrivalsByStop).sort().join(",");
   useEffect(() => {
-    if (!token && !arrival && arrivedKey === "") return;
+    if (!token && !arrival && arrivedKey === "" && cachedIdsKey === "") return;
     saveSnapshot(AGENT_SNAPSHOT_KEY, {
       token,
       pickedStopId,
       arrivedStopIds: arrivedKey ? arrivedKey.split(",") : [],
       arrival,
+      arrivalsByStop,
     });
-  }, [arrival, arrivedKey, pickedStopId, token]);
+  }, [arrival, arrivalsByStop, arrivedKey, cachedIdsKey, pickedStopId, token]);
 
   const refreshStatus = useCallback(async () => {
     setStatus(await fetchAgentStatus());
@@ -147,13 +190,23 @@ export function useAgent(
   }, [busy]);
 
   const send = useCallback(
-    async (stopIdOverride: string | null = null) => {
+    async (stopIdOverride: string | null = null, options?: { force?: boolean }) => {
       // 卡片上的按钮在同一次点击里既改选中站、又发请求。setState 要等下一次渲染才生效，
       // 闭包里的 selectedStopId 还是上一站，所以点击方必须把目标站直接传进来，
       // 否则这一个付费回合会买到上一站的讲解（界面上一片空白，钱却花了）。
       const targetStopId = stopIdOverride ?? selectedStopId;
       if (executionBlocked) {
         setArrived({ phase: "done", stopId: targetStopId, error: "双人方案尚未正式生效，请先确认同一版本。" });
+        return;
+      }
+      // 命中本站已缓存的讲解且非显式「重新生成」时，0 消耗直接展示
+      if (!options?.force && targetStopId && arrivalsByStop[targetStopId]?.ok) {
+        const cached = arrivalsByStop[targetStopId];
+        setArrival(cached);
+        if (!arrivedStopIds.includes(targetStopId)) {
+          setArrivedStopIds([...arrivedStopIds, targetStopId]);
+        }
+        setArrived({ phase: "done", stopId: targetStopId, error: null });
         return;
       }
       if (inFlight.current) return;
@@ -168,9 +221,13 @@ export function useAgent(
           (text) => setLive((prev) => ({ ...prev, text: prev.text + text })),
           plan ? plan.token : null,
         );
-        setArrival(result as ExploreResponse);
-        if (result.ok && targetStopId && !arrivedStopIds.includes(targetStopId)) {
-          setArrivedStopIds([...arrivedStopIds, targetStopId]);
+        const explore = result as ExploreResponse;
+        setArrival(explore);
+        if (explore.ok && targetStopId) {
+          setArrivalsMap((prev) => ({ ...prev, [targetStopId]: explore }));
+          if (!arrivedStopIds.includes(targetStopId)) {
+            setArrivedStopIds([...arrivedStopIds, targetStopId]);
+          }
         }
         if (typeof result.token === "string") setToken(result.token);
         setArrived({ phase: "done", stopId: targetStopId, error: result.ok ? null : (result.error ?? "百炼没有返回结果。") });
@@ -182,11 +239,14 @@ export function useAgent(
         await refreshStatus();
       }
     },
-    [arrivedStopIds, categories, city, executionBlocked, interests, plan, refreshStatus, selectedStopId, token],
+    [arrivalsByStop, arrivedStopIds, categories, city, executionBlocked, interests, plan, refreshStatus, selectedStopId, token],
   );
 
-  /** 传入 stopId＝「就是这一站」，卡片按钮必须传，否则会买到上一站的讲解 */
-  const arrive = useCallback((stopId?: string | null) => send(stopId ?? null), [send]);
+  /** 传入 stopId＝「就是这一站」，卡片按钮必须传，否则会买到上一站的讲解；force=true 强制重新调百炼 */
+  const arrive = useCallback(
+    (stopId?: string | null, options?: { force?: boolean }) => send(stopId ?? null, options),
+    [send],
+  );
 
   return {
     status,
@@ -196,6 +256,8 @@ export function useAgent(
     selectStop: setPickedStopId,
     arrived,
     arrival,
+    arrivalsByStop,
+    arrivalForStop,
     arrivedStopIds,
     restored,
     live,

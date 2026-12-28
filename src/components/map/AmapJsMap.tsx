@@ -101,11 +101,11 @@ function markerHtml(feature: MapFeature): string {
   if (feature.kind === "rest") {
     const labelText = feature.subtitle ? `${feature.name}（${feature.subtitle}）` : feature.name;
     return (
-      '<div aria-label="' +
+      '<div role="button" aria-label="' +
       escapeHtml(`歇 ${labelText}`) +
       '" title="' +
       escapeHtml(labelText) +
-      '" style="display:flex;flex-direction:column;align-items:center;gap:1px;font-family:ui-sans-serif,system-ui;">' +
+      '" style="display:flex;flex-direction:column;align-items:center;gap:1px;cursor:pointer;font-family:ui-sans-serif,system-ui;">' +
       `<span style="display:grid;place-items:center;width:18px;height:18px;border-radius:9999px;` +
       `font-size:10px;font-weight:700;line-height:1;background:${tone.background};color:${tone.color};border:1.5px solid #34d399;">${tone.label}</span>` +
       `<span style="max-width:84px;padding:0px 4px;border-radius:5px;background:rgba(236,253,245,.92);` +
@@ -146,6 +146,7 @@ export interface AmapJsMapProps {
   routeLines: MapRouteLine[];
   activeFeatureId: string | null;
   onSelectFeature: (id: string) => void;
+  onSelectRest?: (feature: MapFeature) => void;
   onFailed: (reason: string) => void;
 }
 
@@ -159,6 +160,7 @@ export function AmapJsMap({
   routeLines,
   activeFeatureId,
   onSelectFeature,
+  onSelectRest,
   onFailed,
 }: AmapJsMapProps) {
   const holderRef = useRef<HTMLDivElement | null>(null);
@@ -301,7 +303,9 @@ export function AmapJsMap({
         title: feature.subtitle ? `${feature.name}（${feature.subtitle}）` : feature.name,
         zIndex: feature.kind === "rest" ? 90 : toneOf(feature) === "active" ? 130 : 110,
       });
-      if (feature.kind !== "start" && feature.kind !== "metro" && feature.kind !== "rest") {
+      if (feature.kind === "rest") {
+        if (onSelectRest) marker.on("click", () => onSelectRest(feature));
+      } else if (feature.kind !== "start" && feature.kind !== "metro") {
         marker.on("click", () => onSelectFeature(feature.id));
       }
       next.push(marker);
@@ -311,7 +315,7 @@ export function AmapJsMap({
     map.add(next);
     overlaysRef.current = next;
     fitOverlaysRef.current = fitTargets;
-  }, [features, fitToOverlays, onSelectFeature, phase, routeLines]);
+  }, [features, fitToOverlays, onSelectFeature, onSelectRest, phase, routeLines]);
 
   // 3. 视野只有一条规则：整条路线换了就全览，单纯换了选中的站才居中。
   //    两者在同一次提交里同时发生时以全览为准——否则「刚换成双方确认的那一版」会立刻被

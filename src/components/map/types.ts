@@ -39,4 +39,6 @@ export interface MapViewProps {
   streets: MapStreet[];
   activeFeatureId: string | null;
   onSelectFeature: (id: string) => void;
+  /** 点击地图上的休息点「歇」图标时弹出详情卡，不干扰当前站点选中状态 */
+  onSelectRest?: (feature: MapFeature) => void;
 }

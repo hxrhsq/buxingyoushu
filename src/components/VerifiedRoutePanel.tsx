@@ -233,6 +233,20 @@ export function AuditDetails({ report }: { report: VerifyReport | null }) {
           {report.amap.cacheHits} 次 · 失败 {report.amap.failedCalls} 次。
         </p>
       )}
+      {report.restSpots && (
+        <p className="mt-1 text-[10px] text-ink-500" data-testid="audit-rest-spots">
+          沿途休息点：周边搜索新增 {report.restSpots.newCalls} 次
+          {report.restSpots.fromCache ? "（含缓存）" : ""} · 候选池 {report.restSpots.found} 处 · 覆盖{" "}
+          {report.restSpots.byStop.length} 站周边 / {report.restSpots.byLeg.length} 段长路中途。
+        </p>
+      )}
+      {report.toilets && (
+        <p className="mt-1 text-[10px] text-ink-500" data-testid="audit-toilets">
+          无障碍厕所：周边检索新增 {report.toilets.newCalls} 次
+          {report.toilets.fromCache ? "（命中缓存）" : ""} · 候选 {report.toilets.found} 处 · 已匹配{" "}
+          {report.toilets.nearest.length} 处锚点。
+        </p>
+      )}
       <CountLine report={report} />
 
 
@@ -494,8 +508,8 @@ function Itinerary({
           const leg = itinerary.legs[index];
           const isActive = stop.flyaiId === selectedStopId;
           const isArrived = arrived.has(stop.flyaiId);
-          /** 只有这一站自己生成过讲解，按钮才说「再看一次」，卡片里才会挂讲解 */
-          const hasNarration = agent.arrival?.stopName === stop.name;
+          /** 只有这一站自己生成过讲解，按钮才说「再看一次」，卡片里才会挂讲解（且已缓存，回看 0 消耗） */
+          const hasNarration = Boolean(agent.arrivalForStop(stop.flyaiId, stop.name));
           const isFree = stop.flyaiFreeStatus === "FREE";
           return (
             <li key={stop.amapId || stop.flyaiId}>

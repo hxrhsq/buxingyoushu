@@ -62,6 +62,7 @@ export function MapCanvas({
   routeLines,
   activeFeatureId,
   onSelectFeature,
+  onSelectRest,
 }: MapCanvasProps) {
   const { real, fallbackReason } = mapMode(scene, mapConfig, sdkFailure);
 
@@ -74,6 +75,7 @@ export function MapCanvas({
           routeLines={routeLines}
           activeFeatureId={activeFeatureId}
           onSelectFeature={onSelectFeature}
+          onSelectRest={onSelectRest}
           onFailed={onFailed}
         />
       ) : (
@@ -84,6 +86,7 @@ export function MapCanvas({
           streets={streets}
           activeFeatureId={activeFeatureId}
           onSelectFeature={onSelectFeature}
+          onSelectRest={onSelectRest}
         />
       )}
 

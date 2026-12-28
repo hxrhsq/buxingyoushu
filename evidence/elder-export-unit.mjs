@@ -149,14 +149,14 @@ check("formatElderShareText 输出完整清爽的微信纯文本行程单（含�
     toilets: sampleToilets,
     restSpots: sampleRestSpots,
     paceMultiplier: 1.3,
-    limitMinutes: 60,
+    limitMinutes: 120,
   });
   assert.ok(text.includes("曲水亭街35号院"));
   assert.ok(text.includes("一共去 2 个地方"));
   assert.ok(text.includes("1140 米"));
   assert.ok(text.includes("21 分钟"));
   assert.ok(text.includes("按偏慢步速 1.3× 换算"));
-  assert.ok(text.includes("没有超过说好的 1 小时"));
+  assert.ok(text.includes("整趟（含逛和休息）约 101 分钟，没有超过说好的 2 小时"));
   assert.ok(text.includes("1. 百花洲历史文化街区"));
   assert.ok(text.includes("从集合点走过来：220 米，约 4 分钟"));
   assert.ok(text.includes("附近可歇：百花洲茶社旁公园长廊（公园/广场，直线约 60 米，营业以现场为准）"));
@@ -167,14 +167,15 @@ check("formatElderShareText 输出完整清爽的微信纯文本行程单（含�
   assert.ok(text.includes("开放与营业状态请以现场为准"));
 });
 
-check("formatElderShareText 超出说好的步行或单段上限时如实写提醒", () => {
+check("formatElderShareText 按含逛总时长 totalMinutes 对比上限，而非误用纯步行时长", () => {
+  // 纯步行只有 21 分钟，但含逛和休息总时长 101 分钟 > 90 分钟（1.5 小时），必须如实提醒超出
   const text = formatElderShareText({
     itinerary: sampleItinerary,
     paceMultiplier: 1,
-    limitMinutes: 15,
+    limitMinutes: 90,
     segmentLimitMeters: 800,
   });
-  assert.ok(text.includes("提醒：总步行约 21 分钟，超过了说好的 15 分钟"));
+  assert.ok(text.includes("提醒：整趟（含逛和休息）约 101 分钟（其中纯步行 21 分钟），超过了说好的 1.5 小时"));
   assert.ok(text.includes("提醒：最长一段连走 920 米，超过了说好的 800 米"));
   assert.ok(!text.includes("慢速换算"));
 });
@@ -185,7 +186,7 @@ check("buildElderSpeechSegments 按总览+逐站+结语分段，口语自然且�
     toilets: sampleToilets,
     restSpots: sampleRestSpots,
     paceMultiplier: 1.5,
-    limitMinutes: 60,
+    limitMinutes: 120,
   });
   // 1 段总览 + 2 站 + 1 段结语 = 4 段
   assert.equal(segments.length, 4);

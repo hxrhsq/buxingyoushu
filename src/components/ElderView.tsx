@@ -94,9 +94,9 @@ export function ElderView({
 
   const stops = itinerary?.stops ?? [];
   const legs = itinerary?.legs ?? [];
-  const totalMin = itinerary ? itinerary.totalWalkMinutes + itinerary.totalStayMinutes + itinerary.bufferMinutes : 0;
+  const totalMin = itinerary ? itinerary.totalMinutes : 0;
   const longest = legs.length ? Math.max(...legs.map((leg) => leg.distanceMeters)) : 0;
-  const overLimit = limitMinutes !== null && itinerary !== null && itinerary.totalWalkMinutes > limitMinutes;
+  const overLimit = limitMinutes !== null && itinerary !== null && itinerary.totalMinutes > limitMinutes;
   const overSegment = segmentLimitMeters !== null && longest > segmentLimitMeters;
 
   const px = (base: number) => `${Math.round(base * scale)}px`;
@@ -276,8 +276,8 @@ export function ElderView({
                   style={{ fontSize: px(22), lineHeight: 1.6 }}
                 >
                   {overLimit
-                    ? `注意：从头到尾走路大约 ${itinerary.totalWalkMinutes} 分钟，超过了说好的 ${minutesLabel(limitMinutes)}。`
-                    : `从头到尾走路没有超过说好的 ${minutesLabel(limitMinutes)}。`}
+                    ? `注意：整趟（含逛和休息）大约 ${itinerary.totalMinutes} 分钟（其中纯步行 ${itinerary.totalWalkMinutes} 分钟），超过了说好的 ${minutesLabel(limitMinutes)}。`
+                    : `整趟（含逛和休息）大约 ${itinerary.totalMinutes} 分钟，没有超过说好的 ${minutesLabel(limitMinutes)}。`}
                 </p>
               )}
               {segmentLimitMeters !== null && (

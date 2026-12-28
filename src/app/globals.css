@@ -30,12 +30,14 @@
   --color-warn-50: #fef2f2;
   --color-warn-600: #b91c1c;
 
-  /* 标题用宋体系：本机装了思源宋体就用它，没装也不联网下载，退回系统宋体 */
+  /* 标题用宋体系、正文与等宽全部走本地系统字体栈，不依赖海外 Google Fonts，国内/离线构建零超时 */
   --font-display:
     "Noto Serif SC", "Songti SC", "SimSun", "STSong", serif;
   --font-sans:
-    var(--font-geist-sans), "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
-    "Noto Sans SC", sans-serif;
+    -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans SC", "Segoe UI", sans-serif;
+  --font-mono:
+    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
   --shadow-card: 0 4px 20px -4px rgba(44, 62, 53, 0.06);
   --shadow-card-hover: 0 12px 28px -8px rgba(44, 62, 53, 0.12);

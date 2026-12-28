@@ -21,10 +21,14 @@ if (typeof window !== "undefined") {
  * 进程重启即失效，绝不假装能跨重启恢复。
  */
 const FACTS_TTL_MS = 6 * 60 * 60 * 1000;
-const MAX_FACT_SETS = 12;
+/** 面向公开多用户并发试玩（如百炼 PlayGround）：支持同时持有 120 份活跃事实集，按最近访问 LRU 淘汰。 */
+export const MAX_FACT_SETS = 120;
 
 interface FactRecord {
-  at: number;
+  /** 原始采集时间（严格用于 6 小时实测有效期判定，不因读取悄悄续期） */
+  measuredAtMs: number;
+  /** 最近一次访问时间（仅用于超容量时的 LRU 淘汰，避免踢掉正在操作的活跃用户） */
+  lastAccessedAt: number;
   facts: FactSet;
 }
 
@@ -46,10 +50,10 @@ export interface FactSummary {
 function pruneFacts(): void {
   const cutoff = Date.now() - FACTS_TTL_MS;
   for (const [key, record] of factStore) {
-    if (record.at < cutoff) factStore.delete(key);
+    if (record.measuredAtMs < cutoff) factStore.delete(key);
   }
   while (factStore.size > MAX_FACT_SETS) {
-    const oldest = [...factStore.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+    const oldest = [...factStore.entries()].sort((a, b) => a[1].lastAccessedAt - b[1].lastAccessedAt)[0];
     factStore.delete(oldest[0]);
   }
 }
@@ -110,8 +114,9 @@ export function buildFactSet(input: {
 }
 
 export function putFactSet(facts: FactSet): FactSummary {
+  const now = Date.now();
+  factStore.set(facts.factsId, { measuredAtMs: now, lastAccessedAt: now, facts });
   pruneFacts();
-  factStore.set(facts.factsId, { at: Date.now(), facts });
   return factsSummaryOf(facts);
 }
 
@@ -122,7 +127,8 @@ export function putFactSet(facts: FactSet): FactSummary {
  */
 export function restoreFactSet(facts: FactSet): FactSummary {
   const at = Date.parse(facts.measuredAt);
-  factStore.set(facts.factsId, { at: Number.isNaN(at) ? 0 : at, facts });
+  const measuredAtMs = Number.isNaN(at) ? 0 : at;
+  factStore.set(facts.factsId, { measuredAtMs, lastAccessedAt: Date.now(), facts });
   pruneFacts();
   return factsSummaryOf(facts);
 }
@@ -146,11 +152,15 @@ export function getFactSet(factsId: string): FactSet | null {
   pruneFacts();
   const record = factStore.get(factsId);
   if (!record) return null;
-  record.at = Date.now();
+  record.lastAccessedAt = Date.now();
   return record.facts;
 }
 
-export function factsStoreStatus(): { entries: number; ttlSeconds: number } {
+export function factsStoreStatus(): { entries: number; maxEntries: number; ttlSeconds: number } {
   pruneFacts();
-  return { entries: factStore.size, ttlSeconds: Math.round(FACTS_TTL_MS / 1000) };
+  return {
+    entries: factStore.size,
+    maxEntries: MAX_FACT_SETS,
+    ttlSeconds: Math.round(FACTS_TTL_MS / 1000),
+  };
 }

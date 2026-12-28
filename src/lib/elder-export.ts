@@ -52,8 +52,7 @@ export function formatElderShareText({
 }: ElderExportInput): string {
   const stops = itinerary.stops;
   const legs = itinerary.legs;
-  const totalMin =
-    itinerary.totalWalkMinutes + itinerary.totalStayMinutes + itinerary.bufferMinutes;
+  const totalMin = itinerary.totalMinutes;
   const longest = legs.length ? Math.max(...legs.map((leg) => leg.distanceMeters)) : 0;
   const returnMeters = computeReturnStraightLineMeters(itinerary);
   const paceNote =
@@ -68,9 +67,9 @@ export function formatElderShareText({
 
   if (limitMinutes !== null) {
     lines.push(
-      itinerary.totalWalkMinutes > limitMinutes
-        ? `提醒：总步行约 ${itinerary.totalWalkMinutes} 分钟，超过了说好的 ${minutesLabel(limitMinutes)}`
-        : `总步行没有超过说好的 ${minutesLabel(limitMinutes)}`,
+      itinerary.totalMinutes > limitMinutes
+        ? `提醒：整趟（含逛和休息）约 ${itinerary.totalMinutes} 分钟（其中纯步行 ${itinerary.totalWalkMinutes} 分钟），超过了说好的 ${minutesLabel(limitMinutes)}`
+        : `整趟（含逛和休息）约 ${itinerary.totalMinutes} 分钟，没有超过说好的 ${minutesLabel(limitMinutes)}`,
     );
   }
   if (segmentLimitMeters !== null) {
@@ -138,8 +137,7 @@ export function buildElderSpeechSegments({
 }: ElderExportInput): string[] {
   const stops = itinerary.stops;
   const legs = itinerary.legs;
-  const totalMin =
-    itinerary.totalWalkMinutes + itinerary.totalStayMinutes + itinerary.bufferMinutes;
+  const totalMin = itinerary.totalMinutes;
   const longest = legs.length ? Math.max(...legs.map((leg) => leg.distanceMeters)) : 0;
   const returnMeters = computeReturnStraightLineMeters(itinerary);
 
@@ -154,9 +152,9 @@ export function buildElderSpeechSegments({
 
   if (limitMinutes !== null) {
     introParts.push(
-      itinerary.totalWalkMinutes > limitMinutes
-        ? `注意，走路时间大约${itinerary.totalWalkMinutes}分钟，超过了说好的${minutesLabel(limitMinutes)}。`
-        : `走路时间没有超过说好的${minutesLabel(limitMinutes)}。`,
+      itinerary.totalMinutes > limitMinutes
+        ? `注意，整趟加上逛和休息大约${itinerary.totalMinutes}分钟，超过了说好的${minutesLabel(limitMinutes)}。`
+        : `整趟加上逛和休息大约${itinerary.totalMinutes}分钟，没有超过说好的${minutesLabel(limitMinutes)}。`,
     );
   }
   if (segmentLimitMeters !== null && longest > segmentLimitMeters) {
