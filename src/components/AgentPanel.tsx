@@ -1,7 +1,8 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import type { AgentController, LiveTurn } from "@/hooks/useAgent";
-
+import { buildNarrationSpeechSegments } from "@/lib/narration-speech";
 import type { AgentNarration, ExploreResponse } from "@/lib/types";
 
 const PHASE_BADGE = {
@@ -35,8 +36,9 @@ export function AgentPanel({
   const loading = agent.arrived.phase === "loading";
 
   if (embedded) {
-    // 讲解只挂在它自己那一站下面：选中别的站时这里什么都不显示
-    const mine = agent.arrival?.stopName === forStopName;
+    // 讲解按站缓存并只挂在它自己那一站下面：切到别的站再切回来直接展示，不丢历史也不重复花钱
+    const stopArrival = agent.arrivalForStop(forStopId, forStopName);
+    const mine = Boolean(stopArrival);
     // 正在生成的这一回合与它的失败提示同样按站归属，否则 A 站的报错会挂到 B 站卡片里
     const myTurn = forStopId !== null && agent.arrived.stopId === forStopId;
     const myLoading = loading && myTurn;
@@ -45,12 +47,13 @@ export function AgentPanel({
     return (
       <div className="mt-2">
         <ArrivalResult
-          response={!myLoading && mine ? agent.arrival : null}
+          response={!myLoading && mine ? stopArrival : null}
           error={myError}
           loading={myLoading}
           live={agent.live}
           canRetry={!myLoading}
-          onRetry={() => agent.arrive(forStopId)}
+          onRetry={() => agent.arrive(forStopId, { force: true })}
+          onRegenerate={!loading ? () => agent.arrive(forStopId, { force: true }) : undefined}
         />
       </div>
     );
@@ -102,7 +105,7 @@ export function AgentPanel({
 
           <p className="mt-2 text-[10px] leading-relaxed text-ink-300">
             先在本面板的站名里选定「当前这一站」，再点「我到了」听讲解。
-            一次点击＝一个真实百炼回合，地图平移缩放不会触发调用。
+            已生成过的站会自动缓存，切换回看不再重复消耗百炼调用。
           </p>
         </>
       )}
@@ -114,7 +117,8 @@ export function AgentPanel({
           loading={agent.arrived.phase === "loading"}
           live={agent.live}
           canRetry={agent.canRetryArrive}
-          onRetry={agent.arrive}
+          onRetry={() => agent.arrive(agent.selectedStopId, { force: true })}
+          onRegenerate={!loading ? () => agent.arrive(agent.selectedStopId, { force: true }) : undefined}
         />
       ) : (
         agent.arrived.phase === "done" &&
@@ -123,7 +127,7 @@ export function AgentPanel({
             text={agent.arrived.error}
             label="百炼调用失败"
             canRetry={agent.canRetryArrive}
-            onRetry={agent.arrive}
+            onRetry={() => agent.arrive(agent.selectedStopId, { force: true })}
           />
         )
       )}
@@ -155,6 +159,7 @@ function ArrivalResult({
   live,
   canRetry,
   onRetry,
+  onRegenerate,
 }: {
   response: ExploreResponse | null;
   error: string | null;
@@ -162,6 +167,7 @@ function ArrivalResult({
   live: LiveTurn;
   canRetry: boolean;
   onRetry: () => Promise<void>;
+  onRegenerate?: () => Promise<void>;
 }) {
   return (
     <div className="mt-4 border-t border-line pt-3">
@@ -176,13 +182,91 @@ function ArrivalResult({
         />
       )}
       {response?.ok && response.narration && (
-        <Narration narration={response.narration} stopName={response.stopName ?? ""} />
+        <Narration
+          key={`${response.stopName ?? ""}|${response.narration.headline}`}
+          narration={response.narration}
+          stopName={response.stopName ?? ""}
+          onRegenerate={onRegenerate}
+        />
       )}
     </div>
   );
 }
 
-function Narration({ narration, stopName }: { narration: AgentNarration; stopName: string }) {
+function Narration({
+  narration,
+  stopName,
+  onRegenerate,
+}: {
+  narration: AgentNarration;
+  stopName: string;
+  onRegenerate?: () => Promise<void>;
+}) {
+  const [speaking, setSpeaking] = useState(false);
+  const [speechError, setSpeechError] = useState<string | null>(null);
+  const runIdRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      runIdRef.current += 1;
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  function handleToggleSpeak() {
+    if (
+      typeof window === "undefined" ||
+      !("speechSynthesis" in window) ||
+      typeof SpeechSynthesisUtterance === "undefined"
+    ) {
+      setSpeechError("当前浏览器不支持语音朗读。");
+      return;
+    }
+    const synth = window.speechSynthesis;
+    if (speaking) {
+      runIdRef.current += 1;
+      synth.cancel();
+      setSpeaking(false);
+      setSpeechError(null);
+      return;
+    }
+
+    const segments = buildNarrationSpeechSegments(stopName, narration);
+    if (!segments.length) return;
+    const runId = ++runIdRef.current;
+    synth.cancel();
+    setSpeechError(null);
+    setSpeaking(true);
+
+    const voices = synth.getVoices ? synth.getVoices() : [];
+    const zhVoice =
+      voices.find((voice) => voice.lang.toLowerCase() === "zh-cn") ??
+      voices.find((voice) => voice.lang.toLowerCase().startsWith("zh")) ??
+      null;
+
+    segments.forEach((segment, idx) => {
+      const utter = new SpeechSynthesisUtterance(segment);
+      utter.lang = "zh-CN";
+      utter.rate = 0.92;
+      if (zhVoice) utter.voice = zhVoice;
+      if (idx === segments.length - 1) {
+        utter.onend = () => {
+          if (runIdRef.current === runId) setSpeaking(false);
+        };
+      }
+      utter.onerror = (event) => {
+        if (event.error === "canceled" || event.error === "interrupted") return;
+        if (runIdRef.current === runId) {
+          setSpeaking(false);
+          setSpeechError("设备未能启动语音播报，可直接阅读上方讲解文字。");
+        }
+      };
+      synth.speak(utter);
+    });
+  }
+
   return (
     <div className="mt-2 rounded-xl border border-brand-100 bg-brand-50/60 p-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -190,7 +274,36 @@ function Narration({ narration, stopName }: { narration: AgentNarration; stopNam
           百炼 · 千问
         </span>
         <span className="text-[10px] text-ink-300">针对「{stopName}」</span>
+        <div className="ml-auto flex items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="narration-speak-btn"
+            aria-pressed={speaking}
+            onClick={handleToggleSpeak}
+            className={`rounded-lg border px-2 py-0.5 text-[10px] font-medium transition ${
+              speaking
+                ? "border-amber-500 bg-amber-50 text-amber-900"
+                : "border-brand-600/30 bg-white text-brand-700 hover:bg-brand-50"
+            }`}
+          >
+            {speaking ? "停止朗读" : "朗读讲解"}
+          </button>
+          {onRegenerate && (
+            <button
+              type="button"
+              onClick={() => void onRegenerate()}
+              title="重新发起一次百炼回合刷新讲解"
+              className="rounded-lg border border-line bg-white px-2 py-0.5 text-[10px] text-ink-500 transition hover:text-ink-900"
+            >
+              重新生成
+            </button>
+          )}
+        </div>
       </div>
+
+      {speechError && (
+        <p className="mt-1.5 text-[10px] text-amber-800">{speechError}</p>
+      )}
 
       {narration.degraded && (
         <p className="mt-2 rounded-lg bg-accent-500/10 px-2.5 py-1.5 text-[10px] leading-relaxed text-accent-700">
@@ -217,8 +330,6 @@ function Narration({ narration, stopName }: { narration: AgentNarration; stopNam
           {narration.nextSuggestion}
         </p>
       )}
-
-
     </div>
   );
 }

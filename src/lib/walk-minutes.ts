@@ -98,3 +98,40 @@ export function stayText(bill: Bill): string {
 
 /** 所有展示处共用的口径提醒：时间是高德按步行速度估的，不是真人走一遍。 */
 export const WALK_MINUTES_BASIS = "时间按高德的步行速度估，爸妈走得慢会更久。";
+
+/**
+ * 爸妈步速档位：基于高德已实测的步行秒数做纯本地换算（0 新增高德调用）。
+ * 默认 1.0× 保持高德原预计；选 1.3× / 1.5× 时，每段耗时、总账单与剪枝重解同步按慢速重算。
+ */
+export const PACE_OPTIONS = [
+  { value: 1, label: "标准", sub: "高德原预计" },
+  { value: 1.3, label: "偏慢", sub: "1.3× 耗时" },
+  { value: 1.5, label: "慢行", sub: "1.5× 耗时" },
+] as const;
+
+export type PaceMultiplier = (typeof PACE_OPTIONS)[number]["value"];
+export const DEFAULT_PACE_MULTIPLIER: PaceMultiplier = 1;
+
+export function isPaceMultiplier(value: unknown): value is PaceMultiplier {
+  return (
+    typeof value === "number" &&
+    (PACE_OPTIONS as readonly { value: number }[]).some((option) => option.value === value)
+  );
+}
+
+export function paceLabel(multiplier: PaceMultiplier): string {
+  return PACE_OPTIONS.find((option) => option.value === multiplier)?.label ?? `${multiplier}×`;
+}
+
+/** 按步速系数换算单段步行时长（不改实测距离，至少 1 分钟）。 */
+export function scaleWalkDuration(
+  durationSeconds: number,
+  multiplier: PaceMultiplier,
+): { durationSeconds: number; durationMinutes: number } {
+  const scaledSeconds = Math.round(durationSeconds * multiplier);
+  return {
+    durationSeconds: scaledSeconds,
+    durationMinutes: Math.max(1, Math.round(scaledSeconds / 60)),
+  };
+}
+

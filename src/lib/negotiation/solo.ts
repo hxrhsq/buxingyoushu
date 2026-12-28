@@ -2,6 +2,11 @@ import type { VerifiedItinerary } from "@/lib/types";
 import { solveJoint } from "./solve.ts";
 import { assumedTripWindow } from "../verification.ts";
 import {
+  DEFAULT_PACE_MULTIPLIER,
+  scaleWalkDuration,
+  type PaceMultiplier,
+} from "../walk-minutes.ts";
+import {
   emptyConditions,
   FACT_START_KEY,
   type ConditionHit,
@@ -29,6 +34,11 @@ export interface SoloConstraints {
    * 它不改变任何实测路段，只改变「步行 + 停留 + 缓冲」是否放得进半日 240 分钟。
    */
   stayMinutes?: number | null;
+  /**
+   * 爸妈步速系数（1 | 1.3 | 1.5）；缺省或 null 按 1（高德原预计）。
+   * 只在本地按系数放缩已实测路段的步行耗时，不改距离、不新增任何高德调用。
+   */
+  paceMultiplier?: PaceMultiplier | null;
   /**
    * 这趟在外面待多久（含步行、停留与缓冲），分钟。与 maxWalkMinutes 的「纯步行上限」不同：
    * 密集老城区纯步行常常只有十几分钟，按总时长才能真正决定排几站。
@@ -66,7 +76,7 @@ export interface WalkSuggestion {
 export interface SoloExplanation {
   /** 服务端计算的总步行；前端不得自行比较 */
   totalWalkMeters: number;
-  /** 服务端累加的高德实测步行分钟 */
+  /** 服务端累加的高德实测步行分钟（按步速系数换算后） */
   totalWalkMinutes: number;
   limit: number | null;
   /** 总步行分钟上限；null 表示没设 */
@@ -93,6 +103,8 @@ export interface SoloExplanation {
   stayMinutes: number;
   /** 停留时长把站数压下来时的一句说明（两次真实求解对比得出）；没有压站时为 null */
   stayNote: string | null;
+  /** 这次求解用的步速系数（1 = 高德原预计；1.3 / 1.5 = 长辈慢速换算） */
+  paceMultiplier: PaceMultiplier;
 }
 
 export interface SoloCandidate {
@@ -133,6 +145,34 @@ export function withStayMinutes(facts: FactSet, stayMinutes: number | null | und
   if (stayMinutes === null || stayMinutes === undefined) return facts;
   if (facts.pool.every((stop) => stop.stayMinutes === stayMinutes)) return facts;
   return { ...facts, pool: facts.pool.map((stop) => ({ ...stop, stayMinutes })) };
+}
+
+/**
+ * 把长辈步速系数套到事实集的浅拷贝上：按系数换算每段步行秒/分钟与分段步骤耗时，
+ * 实测距离与折线保持原样，原始事实层缓存不被修改（0 新增高德调用）。
+ */
+export function withPaceMultiplier(
+  facts: FactSet,
+  paceMultiplier: PaceMultiplier | null | undefined,
+): FactSet {
+  if (!paceMultiplier || paceMultiplier === DEFAULT_PACE_MULTIPLIER) return facts;
+  const scaledLegs: FactSet["legs"] = {};
+  for (const [key, entry] of Object.entries(facts.legs)) {
+    const scaled = scaleWalkDuration(entry.leg.durationSeconds, paceMultiplier);
+    scaledLegs[key] = {
+      ...entry,
+      leg: {
+        ...entry.leg,
+        durationSeconds: scaled.durationSeconds,
+        durationMinutes: scaled.durationMinutes,
+        steps: entry.leg.steps?.map((step) => ({
+          ...step,
+          durationSeconds: Math.round(step.durationSeconds * paceMultiplier),
+        })),
+      },
+    };
+  }
+  return { ...facts, legs: scaledLegs };
 }
 
 function stayOf(facts: FactSet): number {
@@ -330,8 +370,9 @@ export function solveSolo(
   constraints: SoloConstraints,
   now: Date = new Date(),
 ): SoloSolve {
-  // 每站停留时长只在这一次求解里生效：下面所有求解（含反事实对照、建议值）都用同一份拷贝
-  const facts = withStayMinutes(rawFacts, constraints.stayMinutes);
+  const paceMultiplier = constraints.paceMultiplier ?? DEFAULT_PACE_MULTIPLIER;
+  // 每站停留时长与爸妈步速系数只在这一次求解里生效：下面所有求解（含反事实对照、建议值）都用同一份拷贝
+  const facts = withPaceMultiplier(withStayMinutes(rawFacts, constraints.stayMinutes), paceMultiplier);
   const party = toPartyConditions("A", constraints);
   // 总时长目标复用底层「最晚结束时间」：在这个预算里尽量多排点，排不下就自然减站
   if (typeof constraints.maxTotalMinutes === "number") {
@@ -520,6 +561,7 @@ export function solveSolo(
       withoutLimit,
       stayMinutes: stay,
       stayNote,
+      paceMultiplier,
     },
   };
 }

@@ -340,7 +340,7 @@ export interface VerifiedItinerary {
 
 export interface AmapCallLogEntry {
   at: string;
-  api: "place/text" | "direction/walking";
+  api: "place/text" | "place/around" | "direction/walking";
   /** 已脱敏的查询参数，不含 key */
   params: string;
   httpStatus: number | null;
@@ -387,6 +387,62 @@ export interface ToiletLookup {
   note: string;
 }
 
+/** 休息点代理类别：用高德已有且稳定的 POI 分类代理「能坐下、能避暑、能喝水」的场所。 */
+export type RestSpotCategory = "park_plaza" | "library" | "mall" | "convenience" | "cafe_tea";
+
+/** 单个可休息候选点（纯数据，距离均为直线距离，营业状态不作保证）。 */
+export interface RestSpotCandidate {
+  amapId: string;
+  name: string;
+  category: RestSpotCategory;
+  categoryLabel: string;
+  /** 面向界面的简短特征标签，例如「免费」「室内」「24小时参考」 */
+  tags: string[];
+  position: LatLng;
+  address: string | null;
+  /** 与锚点或步行折线的直线距离（米），非步行实测距离 */
+  straightLineMeters: number;
+  /** 综合打分（0~100）：距离 + 免费免消费 + 室内避暑 + 营业可靠度 - 确认闭馆扣分 */
+  score: number;
+  /** 高德原始营业时间字段；缺失为 null，不编造 */
+  opentime: string | null;
+  /** 是否与当前假定出行窗口确认冲突 */
+  openingConflict: boolean;
+}
+
+/** 单个景点周边的休息点推荐（MVP：Top 1 外露，其余折叠）。 */
+export interface StopRestSpots {
+  stopName: string;
+  stopId: string;
+  primary: RestSpotCandidate;
+  alternatives: RestSpotCandidate[];
+}
+
+/** 长路段（>= 800 米或 >= 15 分钟）中途插入的休息节点（进阶版）。 */
+export interface LegRestSpot {
+  legIndex: number;
+  fromName: string;
+  toName: string;
+  legDistanceMeters: number;
+  legDurationMinutes: number;
+  midpoint: LatLng;
+  primary: RestSpotCandidate;
+  alternatives: RestSpotCandidate[];
+}
+
+export interface RestSpotLookup {
+  cityName: string;
+  /** 本次去重后的休息点候选总数 */
+  found: number;
+  /** 按站点聚合的周边休息点（MVP） */
+  byStop: StopRestSpots[];
+  /** 长路段中途休息节点（进阶版，仅 >= 800m 或 >= 15min 的路段触发） */
+  byLeg: LegRestSpot[];
+  newCalls: number;
+  fromCache: boolean;
+  note: string;
+}
+
 export interface VerifyReport {
   cityName: string;
   districtName: string;
@@ -417,6 +473,11 @@ export interface VerifyReport {
    * 命中 6 小时缓存时为 0 新增；查不到就如实写没有，不拿普通公厕冒充。
    */
   toilets?: ToiletLookup | null;
+  /**
+   * 沿途休息点（站点周边 + 长路段中途节点）。
+   * 来自高德 /v5/place/around，按距离/免费/室内/营业可靠度排序；距离为直线距离，营业状态以现场为准。
+   */
+  restSpots?: RestSpotLookup | null;
   /**
    * 事实层入库摘要。核验时已经付费测出的有向段全部留在服务端事实库里，
    * 双人协商只在这批数据上本地重解；报告里只带计数与 factsId，不带明细。

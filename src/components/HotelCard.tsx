@@ -13,6 +13,9 @@ export function HotelCard({ cityName, firstStop }: { cityName: string; firstStop
   const [result, setResult] = useState<HotelsResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const stopName = firstStop.name;
+  const stopLat = firstStop.position.lat;
+  const stopLng = firstStop.position.lng;
 
   useEffect(() => {
     let cancelled = false;
@@ -20,7 +23,11 @@ export function HotelCard({ cityName, firstStop }: { cityName: string; firstStop
     fetch("/api/hotels", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cityName, stopName: firstStop.name, stopPosition: firstStop.position }),
+      body: JSON.stringify({
+        cityName,
+        stopName,
+        stopPosition: { lat: stopLat, lng: stopLng },
+      }),
     })
       .then(async (response) => {
         const payload = (await response.json()) as HotelsResult & { error?: string };
@@ -42,7 +49,7 @@ export function HotelCard({ cityName, firstStop }: { cityName: string; firstStop
     return () => {
       cancelled = true;
     };
-  }, [cityName, firstStop.name, firstStop.position]);
+  }, [cityName, stopName, stopLat, stopLng]);
 
   if (loading) {
     return <p className="rounded-xl border border-line bg-card px-3 py-2 text-[11px] text-ink-500">正在找第一站附近的住宿…</p>;

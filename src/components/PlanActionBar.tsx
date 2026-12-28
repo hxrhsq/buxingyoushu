@@ -3,6 +3,7 @@
 import type { AgentController } from "@/hooks/useAgent";
 import type { VerifiedRoute } from "@/hooks/useVerifiedRoute";
 import { sameCategories, type FlyAiPoiCategory } from "@/lib/discovery";
+import type { VerifiedItinerary } from "@/lib/types";
 import { PreflightQuestion } from "@/components/PreflightQuestion";
 
 /**
@@ -13,6 +14,7 @@ import { PreflightQuestion } from "@/components/PreflightQuestion";
 export function PlanActionBar({
   route,
   agent,
+  activeItinerary,
   categories,
   jointLocked = false,
   itineraryCategories,
@@ -26,6 +28,8 @@ export function PlanActionBar({
 }: {
   route: VerifiedRoute;
   agent: AgentController;
+  /** 当前真正生效的路线（含单人重解、步速换算、跳过站点或双人正式版）；不传时退回 agent.activeItinerary */
+  activeItinerary?: VerifiedItinerary | null;
   categories: FlyAiPoiCategory[];
   /** 双方已经确认了正式版本：改选类别不会修改它 */
   jointLocked?: boolean;
@@ -44,12 +48,13 @@ export function PlanActionBar({
   cityName: string;
   stayMinutes: number;
 }) {
-  const itinerary = agent.activeItinerary;
+  const itinerary = activeItinerary !== undefined ? activeItinerary : agent.activeItinerary;
   const stops = itinerary?.stops ?? [];
   const hasRoute = stops.length > 0;
   const verifying = route.phase === "loading";
   const currentIndex = stops.findIndex((stop) => stop.flyaiId === agent.selectedStopId);
   const current = currentIndex >= 0 ? stops[currentIndex] : null;
+  const arrivedInRouteCount = stops.filter((stop) => agent.arrivedStopIds.includes(stop.flyaiId)).length;
 
   if (!hasRoute) {
     return (
@@ -94,7 +99,7 @@ export function PlanActionBar({
       <p className="text-[11px] leading-relaxed text-ink-500">
         在下方每站点「我到了」听讲解。
         {current ? ` 当前看第 ${currentIndex + 1} 站 · ${current.name}。` : ""}
-        {" "}全程 {stops.length} 站 / {itinerary!.totalMinutes} 分钟，已到达 {agent.arrivedStopIds.length} 站。
+        {" "}全程 {stops.length} 站 / {itinerary!.totalMinutes} 分钟，已到达 {arrivedInRouteCount} 站。
       </p>
     </Bar>
   );

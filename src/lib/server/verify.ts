@@ -45,6 +45,7 @@ import {
 } from "./amap";
 import { discoverCity } from "./discover";
 import { buildFactSet, getFactSet, mintFactsId, putFactSet } from "./facts";
+import { lookupRestSpots } from "./rest-spots";
 import { lookupToilets } from "./toilets";
 import { composeItinerary, toLeg } from "@/lib/itinerary-compose";
 import { auditStopSources, flyaiIdFromSourceOf } from "@/lib/source-evidence";
@@ -410,7 +411,21 @@ async function runPipeline(
   }
   const itinerary = sourceAudit.itinerary;
 
-  /* 事实层入库：把这次已经付费测出的全部有向段留下，供双人协商本地重解。 */
+  /* 沿途无障碍洗手间：整趟只查一次 place/text（types=200303），命中缓存为 0 新增。
+     失败不阻断核验本身，只是这块如实写查不到。 */
+  const toilets = await lookupToilets(
+    cityName,
+    [
+      { name: `${start.name}（起点）`, position: start.position },
+      ...itinerary.stops.map((stop) => ({ name: stop.name, position: stop.position })),
+    ],
+  );
+
+  /* 沿途可休息点（站点周边 + >=800m/15min 长路段中途）：
+     通过聚类与 6 小时网格缓存控制配额；失败同样不阻断主流程。 */
+  const restResult = await lookupRestSpots(cityName, itinerary);
+
+  /* 事实层入库：把这次已经付费测出的全部有向段与休息点候选池留下，供 /api/resolve 与双人协商零调用重解。 */
   const measuredLegs = new Map(pairLegs);
   for (const item of reachable) {
     const key = `${START_KEY}->${item.match.flyaiId}`;
@@ -424,17 +439,8 @@ async function runPipeline(
     matches,
     legs: measuredLegs,
     failedKeys: failedPairKeys,
+    restPool: restResult.pool,
   });
-
-  /* 沿途无障碍洗手间：整趟只查一次 place/text（types=200303），命中缓存为 0 新增。
-     失败不阻断核验本身，只是这块如实写查不到。 */
-  const toilets = await lookupToilets(
-    cityName,
-    [
-      { name: `${start.name}（起点）`, position: start.position },
-      ...itinerary.stops.map((stop) => ({ name: stop.name, position: stop.position })),
-    ],
-  );
 
   return {
     ...base,
@@ -454,6 +460,7 @@ async function runPipeline(
     amap: usage(log),
     flyaiProofs,
     toilets,
+    restSpots: restResult.lookup,
     facts: putFactSet(facts),
   };
 }

@@ -29,9 +29,9 @@ const RATE_LIMIT_BACKOFF_MS = [600, 1500, 3000];
 /** POI 与步行路径都很稳定，6 小时缓存足以让重复点击零成本。 */
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 /** 小时闸只作防抖；日闸才是额度兜底，双保险都碰不到官方 5000 次/天的天花板。 */
-const PLACE_HOURLY_CAP = 60;
+const PLACE_HOURLY_CAP = 120;
 const WALKING_HOURLY_CAP = 200;
-const PLACE_DAILY_CAP = 90;
+const PLACE_DAILY_CAP = 200;
 const WALKING_DAILY_CAP = 4000;
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -316,7 +316,7 @@ export async function searchPlace(
   const pending = placeInflight.get(cacheKey);
   if (pending) return pending;
 
-  const task = runPlace(params, cacheKey);
+  const task = runPlaceRequest("place/text", "/v5/place/text", params, cacheKey);
   placeInflight.set(cacheKey, task);
   try {
     return await task;
@@ -325,11 +325,64 @@ export async function searchPlace(
   }
 }
 
-async function runPlace(
+/** 周边搜索按 ~50 米网格量化坐标，让邻近锚点或重复查询共享 6 小时缓存。 */
+function quantizeCoordinate(point: LatLng): string {
+  const snap = (value: number) => (Math.round(value * 2000) / 2000).toFixed(4);
+  return `${snap(point.lng)},${snap(point.lat)}`;
+}
+
+/** 高德 POI 周边搜索 2.0（/v5/place/around），用于一次拉回锚点周围全部代理休息点类别。 */
+export async function searchAround(
+  center: LatLng,
+  options: {
+    types: string;
+    radius?: number;
+    pageSize?: number;
+    sortRule?: "distance" | "weight";
+    showBusiness?: boolean;
+  },
+): Promise<AmapCallResult<AmapPoi[]>> {
+  const params: Record<string, string | number | boolean> = {
+    location: quantizeCoordinate(center),
+    types: options.types,
+    radius: Math.max(50, Math.min(50_000, Math.round(options.radius ?? 350))),
+    sortrule: options.sortRule ?? "distance",
+    page_size: options.pageSize ?? 25,
+    ...(options.showBusiness === false ? {} : { show_fields: "business" }),
+  };
+  const cacheKey = `around:${JSON.stringify(params)}`;
+  prune(placeCache);
+
+  const hit = placeCache.get(cacheKey);
+  if (hit) {
+    cacheHits += 1;
+    return {
+      ok: true,
+      data: hit.value,
+      error: null,
+      entry: makeEntry("place/around", params, true),
+    };
+  }
+
+  const pending = placeInflight.get(cacheKey);
+  if (pending) return pending;
+
+  const task = runPlaceRequest("place/around", "/v5/place/around", params, cacheKey);
+  placeInflight.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    placeInflight.delete(cacheKey);
+  }
+}
+
+async function runPlaceRequest(
+  api: "place/text" | "place/around",
+  path: "/v5/place/text" | "/v5/place/around",
   params: Record<string, string | number | boolean>,
   cacheKey: string,
 ): Promise<AmapCallResult<AmapPoi[]>> {
-  const entry = makeEntry("place/text", params, false);
+  const entry = makeEntry(api, params, false);
   const key = readAmapKey();
   if (!key) {
     entry.error = "服务端没有读到 AMAP_WEB_KEY，已拒绝发起高德调用。";
@@ -351,7 +404,7 @@ async function runPlace(
 
   placeStamps.push(Date.now());
   const started = Date.now();
-  const result = await request("/v5/place/text", params, key);
+  const result = await request(path, params, key);
   entry.durationMs = Date.now() - started;
   entry.retries = result.retries;
   entry.httpStatus = result.httpStatus;

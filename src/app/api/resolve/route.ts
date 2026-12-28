@@ -1,12 +1,16 @@
 import { canExecuteSolo, solveSolo, SOLO_MIN_STOPS, type SoloConstraints } from "@/lib/negotiation/solo";
+import { matchItineraryRestSpots } from "@/lib/rest-spots";
 import { amapCounters } from "@/lib/server/amap";
 import { getFactSet } from "@/lib/server/facts";
 import { readBoundedJson, shortId } from "@/lib/server/plan-http";
 import {
+  DEFAULT_PACE_MULTIPLIER,
   DEFAULT_STAY_MINUTES,
   MAX_WALK_MINUTES,
   MIN_WALK_MINUTES,
+  PACE_OPTIONS,
   STAY_MINUTE_OPTIONS,
+  isPaceMultiplier,
   isStayOption,
 } from "@/lib/walk-minutes";
 import { connection } from "next/server";
@@ -102,6 +106,15 @@ export async function POST(request: Request) {
     );
   }
   const stayMinutes = isStayOption(stayRaw) ? stayRaw : DEFAULT_STAY_MINUTES;
+  // 爸妈步速档位：只接受固定档位（1 / 1.3 / 1.5），不传或 null 沿用默认 1（高德原预计）
+  const paceRaw = body.paceMultiplier;
+  if (paceRaw !== undefined && paceRaw !== null && !isPaceMultiplier(paceRaw)) {
+    return Response.json(
+      { error: `paceMultiplier 只能是 ${PACE_OPTIONS.map((o) => o.value).join(" / ")} 之一（或留空，沿用默认 ${DEFAULT_PACE_MULTIPLIER}）。`, code: "constraint-invalid" },
+      { status: 400 },
+    );
+  }
+  const paceMultiplier = isPaceMultiplier(paceRaw) ? paceRaw : DEFAULT_PACE_MULTIPLIER;
   const segment = parseWalkLimit(body.maxSegmentMeters, "maxSegmentMeters");
   if (!segment.ok) return Response.json({ error: segment.error, code: "constraint-invalid" }, { status: 400 });
   const mustVisit = parseIdList(body.mustVisit, "mustVisit");
@@ -114,6 +127,7 @@ export async function POST(request: Request) {
     maxWalkMinutes: minutes.value,
     maxTotalMinutes: totalMinutes.value,
     stayMinutes,
+    paceMultiplier,
     maxSegmentMeters: segment.value,
     mustVisit: mustVisit.value,
     neverAccept: neverAccept.value,
@@ -148,6 +162,13 @@ export async function POST(request: Request) {
   }
 
   const execution = canExecuteSolo(solve.solve.best, constraints);
+  const restSpots =
+    facts.restPool?.length && solve.solve.best
+      ? matchItineraryRestSpots(facts.cityName, solve.solve.best, facts.restPool, {
+          newCalls: 0,
+          fromCache: true,
+        })
+      : null;
 
   return Response.json({
     ok: true,
@@ -155,6 +176,7 @@ export async function POST(request: Request) {
     constraints,
     explanation: solve.explanation,
     execution,
+    restSpots,
     cost: { newAmapCalls: newCalls },
     facts: {
       factsId: facts.factsId,

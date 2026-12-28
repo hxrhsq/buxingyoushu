@@ -55,11 +55,12 @@ export function PlanClient({ planId }: { planId: string }) {
   // 刷新后从本标签页恢复；不能误用另一个 plan 的存储身份。
   const plan = usePlan(seed?.planId === planId ? seed : null, planId, linkReady);
   const official = executableOfficial(plan.snapshot, plan.busy, plan.syncError);
+  const planCity = plan.snapshot?.facts.cityName ?? VERIFY_CITY;
 
   return (
     <div className="flex min-h-dvh flex-col">
       <SiteHeader
-        context={{ city: VERIFY_CITY, district: cityConfigOf(VERIFY_CITY).districtName, interests: [], budgetCny: 0, totalMinutes: 240 }}
+        context={{ city: planCity, district: cityConfigOf(planCity).districtName, interests: [], budgetCny: 0, totalMinutes: 240 }}
 
         plan={
           official

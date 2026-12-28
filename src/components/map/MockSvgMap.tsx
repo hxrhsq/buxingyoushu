@@ -25,6 +25,7 @@ export function MockSvgMap({
   streets,
   activeFeatureId,
   onSelectFeature,
+  onSelectRest,
 }: MapViewProps) {
   const { projection, lakePoints, streetPaths } = useMemo(() => {
     const all = [
@@ -120,9 +121,13 @@ export function MockSvgMap({
       {features.map((feature) => {
         const { x, y } = projection.project(feature.position);
         const isActive = feature.id === activeFeatureId;
-        return feature.kind === "metro" ? (
-          <MetroMarker key={feature.id} x={x} y={y} feature={feature} />
-        ) : (
+        if (feature.kind === "metro") {
+          return <MetroMarker key={feature.id} x={x} y={y} feature={feature} />;
+        }
+        if (feature.kind === "rest") {
+          return <RestMarker key={feature.id} x={x} y={y} feature={feature} onSelect={onSelectRest} />;
+        }
+        return (
           <PoiMarker
             key={feature.id}
             x={x}
@@ -134,6 +139,43 @@ export function MockSvgMap({
         );
       })}
     </svg>
+  );
+}
+
+function RestMarker({
+  x,
+  y,
+  feature,
+  onSelect,
+}: {
+  x: number;
+  y: number;
+  feature: MapFeature;
+  onSelect?: (feature: MapFeature) => void;
+}) {
+  return (
+    <g
+      role={onSelect ? "button" : undefined}
+      tabIndex={onSelect ? 0 : undefined}
+      onClick={onSelect ? () => onSelect(feature) : undefined}
+      onKeyDown={
+        onSelect
+          ? (event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                onSelect(feature);
+              }
+            }
+          : undefined
+      }
+      className={onSelect ? "cursor-pointer" : undefined}
+    >
+      <title>{feature.subtitle ? `${feature.name}（${feature.subtitle}）` : feature.name}</title>
+      <circle cx={x} cy={y} r="1.45" fill="#ecfdf5" stroke="#059669" strokeWidth="0.45" />
+      <text x={x} y={y + 0.55} textAnchor="middle" fontSize="1.45" fontWeight="700" className="fill-[#047857]">
+        歇
+      </text>
+    </g>
   );
 }
 

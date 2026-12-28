@@ -83,11 +83,15 @@ function Meter({ label, hint, used, limit, unit, over, okText, overText }: Meter
 
 export function StaminaMeter({
   usedMinutes,
+  usedWalkMinutes = null,
   minuteLimit,
   usedSegmentMeters,
   segmentLimitMeters,
 }: {
+  /** 全程总时长（步行 + 停留 + 缓冲），与用户选的「在外面待多久」同一口径 */
   usedMinutes: number | null;
+  /** 纯步行时长（仅用于副标题拆分说明，避免和含逛总时长混淆） */
+  usedWalkMinutes?: number | null;
   minuteLimit: number | null;
   usedSegmentMeters: number | null;
   segmentLimitMeters: number | null;
@@ -100,18 +104,22 @@ export function StaminaMeter({
   return (
     <section className="space-y-2" aria-label="爸妈体力评估">
       <Meter
-        label="全程走路"
-        hint="这一趟所有步行时间加起来"
+        label="全程时长（含逛和休息）"
+        hint={
+          usedWalkMinutes !== null
+            ? `其中纯步行 ${Math.round(usedWalkMinutes)} 分钟，其余为各站停留与缓冲`
+            : "步行 + 每站停留 + 缓冲加起来的总时长"
+        }
         used={Math.round(minutes)}
         limit={minuteLimit}
         unit="分钟"
         over={overMinutes}
         okText={
           minuteLimit === null
-            ? "没有设上限，按最多能排的站数排。"
-            : `还有 ${Math.max(0, minuteLimit - Math.round(minutes))} 分钟余量，走得动。`
+            ? "没有设总时长上限，按最多能排的站数排。"
+            : `还有 ${Math.max(0, minuteLimit - Math.round(minutes))} 分钟余量，时间从容。`
         }
-        overText={`超出 ${Math.round(minutes) - (minuteLimit ?? 0)} 分钟，需要减站或放宽。`}
+        overText={`超出 ${Math.round(minutes) - (minuteLimit ?? 0)} 分钟，需要减站、调短每站停留或放宽时间。`}
       />
       <Meter
         label="一口气能走"

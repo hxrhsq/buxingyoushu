@@ -1,6 +1,9 @@
 import { formatDistance, formatMinutes } from "@/lib/format";
+import { amapWalkNavUrl } from "@/lib/geo";
 import { formatHangzhouDateTime } from "@/lib/hangzhou-time";
+import { computeReturnStraightLineMeters, computeRouteProgress } from "@/lib/route-progress";
 import { AgentPanel } from "@/components/AgentPanel";
+import { MidLegRestNode, StopRestSpotLine } from "@/components/RestSpotNote";
 import { StopPhoto } from "@/components/StopPhoto";
 import { StopToiletLine } from "@/components/ToiletNote";
 import { QrCodeLink } from "@/components/QrCodeLink";
@@ -8,11 +11,18 @@ import { sameCategories, type FlyAiPoiCategory } from "@/lib/discovery";
 import type { VerifiedRoute, VerifyPhase } from "@/hooks/useVerifiedRoute";
 import type { AgentController } from "@/hooks/useAgent";
 import { MATCH_STATUS_LABELS, OPENING_STATUS_LABELS } from "@/lib/verification";
-import { billOf, stayText } from "@/lib/walk-minutes";
+import {
+  billOf,
+  DEFAULT_PACE_MULTIPLIER,
+  paceLabel,
+  stayText,
+  type PaceMultiplier,
+} from "@/lib/walk-minutes";
 import type {
   CandidateMatch,
   DatumConclusion,
   MatchStatus,
+  RestSpotLookup,
   RouteStart,
   ToiletLookup,
   VerifiedItinerary,
@@ -51,6 +61,8 @@ export function VerifiedRoutePanel({
   route,
   categories,
   activeItinerary,
+  restSpots,
+  paceMultiplier = DEFAULT_PACE_MULTIPLIER,
   routeAdjusted,
   jointRevision = null,
   onSelectCategories,
@@ -58,11 +70,21 @@ export function VerifiedRoutePanel({
   arrivedStopIds,
   onSelectStop,
   agent,
+  skippedStops = [],
+  skippingStopId = null,
+  skipNotice = null,
+  onSkipStop,
+  onRestoreSkipped,
+  onDismissSkipNotice,
 }: {
   route: VerifiedRoute;
   /** 界面上勾中的飞猪类别：候选池就是它，跟「重新发现」面板共用同一份勾选 */
   categories: FlyAiPoiCategory[];
   activeItinerary: VerifiedItinerary | null;
+  /** 当前生效行程对应的休息点（调整上限重解后由 /api/resolve 零调用更新） */
+  restSpots?: RestSpotLookup | null;
+  /** 爸妈步速系数（1 = 高德原预计；1.3 / 1.5 = 长辈慢速换算） */
+  paceMultiplier?: PaceMultiplier;
   routeAdjusted: boolean;
   /** 双方确认的正式版本号；非空时屏幕上这一份就是它，不再是单人调整结果 */
   jointRevision?: number | null;
@@ -71,9 +93,21 @@ export function VerifiedRoutePanel({
   arrivedStopIds: string[];
   onSelectStop: (id: string) => void;
   agent: AgentController;
+  /** 已通过单站「跳过这站」排除的景点列表（可随时恢复） */
+  skippedStops?: { id: string; name: string }[];
+  /** 正在重排的站点 id（防并发点击） */
+  skippingStopId?: string | null;
+  /** 跳过无解或出错时的如实提示 */
+  skipNotice?: string | null;
+  /** 单站一键「跳过这站」（0 成本本地重排） */
+  onSkipStop?: (stop: { flyaiId: string; name: string }) => void;
+  /** 恢复单个或全部已跳过景点（不传 stopId 表示全部恢复） */
+  onRestoreSkipped?: (stopId?: string) => void;
+  onDismissSkipNotice?: () => void;
 }) {
   const loading = route.phase === "loading";
   const report = route.report;
+  const effectiveRestSpots = restSpots ?? report?.restSpots ?? null;
   // 主界面只有一份「当前生效路线」：智能体调整过就显示调整后的，与左侧地图完全一致。
   const shownItinerary = activeItinerary ?? report?.itinerary ?? null;
   const official = jointRevision !== null && shownItinerary !== null;
@@ -129,10 +163,25 @@ export function VerifiedRoutePanel({
             </p>
           ) : routeAdjusted ? (
             <p className="mt-3 rounded-lg bg-accent-500/10 px-2.5 py-2 text-[11px] leading-relaxed text-accent-700">
-              以下是按你定的条件（全程能走多久、每站停留多久）重新排的当前生效路线，与地图一致；原始核验记录保留在「核验明细」页。
+              以下是按你定的条件（全程能走多久、每站停留多久、爸妈步速、跳过站点）重新排的当前生效路线，与地图一致；原始核验记录保留在「核验明细」页。
             </p>
           ) : null}
-          <Itinerary itinerary={shownItinerary} selectedStopId={selectedStopId} arrivedStopIds={arrivedStopIds} onSelectStop={onSelectStop} agent={agent} toilets={report?.toilets} />
+          <Itinerary
+            itinerary={shownItinerary}
+            selectedStopId={selectedStopId}
+            arrivedStopIds={arrivedStopIds}
+            onSelectStop={onSelectStop}
+            agent={agent}
+            toilets={report?.toilets}
+            restSpots={effectiveRestSpots}
+            paceMultiplier={paceMultiplier}
+            skippedStops={official ? [] : skippedStops}
+            skippingStopId={official ? null : skippingStopId}
+            skipNotice={official ? null : skipNotice}
+            onSkipStop={official ? undefined : onSkipStop}
+            onRestoreSkipped={official ? undefined : onRestoreSkipped}
+            onDismissSkipNotice={official ? undefined : onDismissSkipNotice}
+          />
         </>
       )}
 
@@ -182,6 +231,20 @@ export function AuditDetails({ report }: { report: VerifyReport | null }) {
         <p className="mt-1 text-[10px] text-ink-500">
           本次记录：地点请求 {report.amap.placeCalls} 次 · 步行请求 {report.amap.walkingCalls} 次 · 缓存命中{" "}
           {report.amap.cacheHits} 次 · 失败 {report.amap.failedCalls} 次。
+        </p>
+      )}
+      {report.restSpots && (
+        <p className="mt-1 text-[10px] text-ink-500" data-testid="audit-rest-spots">
+          沿途休息点：周边搜索新增 {report.restSpots.newCalls} 次
+          {report.restSpots.fromCache ? "（含缓存）" : ""} · 候选池 {report.restSpots.found} 处 · 覆盖{" "}
+          {report.restSpots.byStop.length} 站周边 / {report.restSpots.byLeg.length} 段长路中途。
+        </p>
+      )}
+      {report.toilets && (
+        <p className="mt-1 text-[10px] text-ink-500" data-testid="audit-toilets">
+          无障碍厕所：周边检索新增 {report.toilets.newCalls} 次
+          {report.toilets.fromCache ? "（命中缓存）" : ""} · 候选 {report.toilets.found} 处 · 已匹配{" "}
+          {report.toilets.nearest.length} 处锚点。
         </p>
       )}
       <CountLine report={report} />
@@ -286,6 +349,14 @@ function Itinerary({
   onSelectStop,
   agent,
   toilets,
+  restSpots,
+  paceMultiplier = DEFAULT_PACE_MULTIPLIER,
+  skippedStops = [],
+  skippingStopId = null,
+  skipNotice = null,
+  onSkipStop,
+  onRestoreSkipped,
+  onDismissSkipNotice,
 }: {
   itinerary: VerifiedItinerary;
   selectedStopId: string | null;
@@ -294,8 +365,22 @@ function Itinerary({
   /** 「我到了」内嵌在每一站，需要能触发讲解 */
   agent: AgentController;
   toilets?: ToiletLookup | null;
+  restSpots?: RestSpotLookup | null;
+  paceMultiplier?: PaceMultiplier;
+  skippedStops?: { id: string; name: string }[];
+  skippingStopId?: string | null;
+  skipNotice?: string | null;
+  onSkipStop?: (stop: { flyaiId: string; name: string }) => void;
+  onRestoreSkipped?: (stopId?: string) => void;
+  onDismissSkipNotice?: () => void;
 }) {
   const arrived = new Set(arrivedStopIds);
+  const progress = computeRouteProgress(itinerary, arrivedStopIds);
+  const returnMeters = computeReturnStraightLineMeters(itinerary);
+  const startNavUrl = amapWalkNavUrl({
+    name: itinerary.start.name,
+    position: itinerary.start.position,
+  });
   return (
     <div className="mt-3 rounded-2xl border border-line bg-paper/70 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -320,8 +405,76 @@ function Itinerary({
         <Chip label="缓冲" value={`${itinerary.bufferMinutes} 分钟`} />
       </dl>
 
+      {progress.furthestArrivedIndex >= 0 && (
+        <p
+          data-testid="itinerary-remaining-bar"
+          className={`mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium ${
+            progress.allArrived
+              ? "bg-zero-50 text-zero-600 ring-1 ring-zero-600/20"
+              : "bg-brand-50/80 text-brand-700 ring-1 ring-brand-600/20"
+          }`}
+        >
+          {progress.allArrived
+            ? `已到达全部 ${progress.totalStops} 站（已走完 ${formatDistance(progress.completedWalkMeters)}），剩余步行 0 米。`
+            : `已到第 ${progress.furthestArrivedIndex + 1}/${progress.totalStops} 站 · 剩余还需走 ${formatDistance(progress.remainingWalkMeters)} · 约 ${progress.remainingWalkMinutes} 分钟`}
+        </p>
+      )}
+
+      {skipNotice && (
+        <div
+          data-testid="skip-stop-notice"
+          className="mt-2 flex items-start justify-between gap-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-900 ring-1 ring-amber-500/30"
+        >
+          <span>{skipNotice}</span>
+          {onDismissSkipNotice && (
+            <button
+              type="button"
+              onClick={onDismissSkipNotice}
+              aria-label="关闭提示"
+              className="shrink-0 text-amber-700 hover:text-amber-950"
+            >
+              ✕
+            </button>
+          )}
+        </div>
+      )}
+
+      {skippedStops.length > 0 && onRestoreSkipped && (
+        <div
+          data-testid="skipped-stops-bar"
+          className="mt-2 flex flex-wrap items-center gap-1.5 rounded-lg bg-card px-2.5 py-1.5 text-[11px] ring-1 ring-line"
+        >
+          <span className="text-ink-500">已跳过：</span>
+          {skippedStops.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              disabled={skippingStopId !== null}
+              onClick={() => onRestoreSkipped(item.id)}
+              title={`恢复「${item.name}」并重新排路线（0 新增高德调用）`}
+              className="inline-flex items-center gap-1 rounded-full border border-line bg-paper px-2 py-0.5 text-[10px] font-medium text-ink-700 transition hover:border-brand-600 hover:text-brand-700 disabled:opacity-50"
+            >
+              <span>{item.name}</span>
+              <span className="text-brand-700">恢复</span>
+            </button>
+          ))}
+          {skippedStops.length > 1 && (
+            <button
+              type="button"
+              disabled={skippingStopId !== null}
+              onClick={() => onRestoreSkipped()}
+              className="ml-auto text-[10px] font-medium text-brand-700 underline underline-offset-2 disabled:opacity-50"
+            >
+              全部恢复
+            </button>
+          )}
+        </div>
+      )}
+
       <p className="mt-2 text-[10px] leading-relaxed text-ink-500">
-        13:00 出发 · 步行实测
+        {paceMultiplier > 1
+          ? `13:00 出发 · 按${paceLabel(paceMultiplier)}步速（高德实测 × ${paceMultiplier} 换算）`
+          : "13:00 出发 · 步行实测"}
       </p>
 
       <ol className="mt-3">
@@ -329,7 +482,7 @@ function Itinerary({
           <span className="grid size-5 shrink-0 place-items-center rounded-md bg-brand-700 font-display text-[11px] font-bold text-white">
             起
           </span>
-          <span className="min-w-0 text-[12px] font-medium text-ink-900">
+          <span className="min-w-0 flex-1 text-[12px] font-medium text-ink-900">
             <span className="font-display font-bold">{itinerary.start.name}</span>
             <span className="ml-1.5">
               <SourceTag kind="amap" />
@@ -338,14 +491,25 @@ function Itinerary({
               {itinerary.start.address ?? "高德未返回地址"}
             </span>
           </span>
+          <a
+            href={startNavUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="amap-nav-start"
+            title="在高德地图打开前往集合点的步行导航（默认从您当前位置出发）"
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-line bg-paper px-2 py-0.5 text-[11px] font-medium text-brand-700 transition hover:bg-brand-50"
+          >
+            高德导航
+            <span aria-hidden>↗</span>
+          </a>
         </li>
 
         {itinerary.stops.map((stop, index) => {
           const leg = itinerary.legs[index];
           const isActive = stop.flyaiId === selectedStopId;
           const isArrived = arrived.has(stop.flyaiId);
-          /** 只有这一站自己生成过讲解，按钮才说「再看一次」，卡片里才会挂讲解 */
-          const hasNarration = agent.arrival?.stopName === stop.name;
+          /** 只有这一站自己生成过讲解，按钮才说「再看一次」，卡片里才会挂讲解（且已缓存，回看 0 消耗） */
+          const hasNarration = Boolean(agent.arrivalForStop(stop.flyaiId, stop.name));
           const isFree = stop.flyaiFreeStatus === "FREE";
           return (
             <li key={stop.amapId || stop.flyaiId}>
@@ -368,8 +532,10 @@ function Itinerary({
                         {formatDistance(leg.distanceMeters)}
                       </strong>{" "}
                       · 约 {leg.durationMinutes} 分钟
+                      {paceMultiplier > 1 ? `（${paceMultiplier}×）` : ""}
                     </span>
                   </p>
+                  <MidLegRestNode lookup={restSpots} legIndex={index} />
                   {leg.steps && leg.steps.length > 0 && (
                     <details className="mt-1.5 ml-1 text-[11px] text-ink-500">
                       <summary className="cursor-pointer select-none text-brand-700">
@@ -455,6 +621,7 @@ function Itinerary({
                     </div>
 
                     <StopToiletLine lookup={toilets} stopName={stop.name} />
+                    <StopRestSpotLine lookup={restSpots} stopId={stop.flyaiId} stopName={stop.name} />
                   </div>
                 </div>
 
@@ -487,6 +654,29 @@ function Itinerary({
                   >
                     {isActive ? "地图已定位" : "在地图定位"}
                   </button>
+                  <a
+                    href={amapWalkNavUrl({ name: stop.name, position: stop.position })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="amap-nav-stop"
+                    title="在高德地图打开前往本站的步行导航（默认从您当前位置出发）"
+                    className="inline-flex items-center gap-0.5 rounded-xl bg-paper px-2.5 py-1.5 text-[11px] font-medium text-brand-700 ring-1 ring-line transition hover:bg-brand-50"
+                  >
+                    高德导航
+                    <span aria-hidden>↗</span>
+                  </a>
+                  {onSkipStop && (
+                    <button
+                      type="button"
+                      data-testid="skip-stop-btn"
+                      disabled={skippingStopId !== null}
+                      onClick={() => onSkipStop({ flyaiId: stop.flyaiId, name: stop.name })}
+                      title="不去这一站，在已实测候选中 0 成本本地重排"
+                      className="ml-auto rounded-xl bg-paper px-2.5 py-1.5 text-[11px] text-ink-500 ring-1 ring-line transition hover:border-amber-500/40 hover:bg-amber-50/60 hover:text-amber-800 disabled:opacity-50"
+                    >
+                      {skippingStopId === stop.flyaiId ? "重排中…" : "跳过这站"}
+                    </button>
+                  )}
                 </div>
 
                 {/* 讲解只在这一站被选中、且这段讲解确实是它自己的时候才渲染，避免串站 */}
@@ -509,8 +699,32 @@ function Itinerary({
         })}
       </ol>
 
+      {returnMeters !== null && (
+        <div
+          data-testid="return-distance-note"
+          className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-50/60 px-3 py-2 text-[11px] leading-relaxed text-amber-950"
+        >
+          <span>
+            终点距起点「{itinerary.start.name}」直线约{" "}
+            <strong className="font-semibold tabular-nums">{formatDistance(returnMeters)}</strong>
+            （返程请预留体力或打车）
+          </span>
+          <a
+            href={startNavUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex shrink-0 items-center gap-0.5 font-medium text-brand-700 underline underline-offset-2"
+          >
+            导航回起点
+            <span aria-hidden>↗</span>
+          </a>
+        </div>
+      )}
+
       <p className="mt-2 text-[10px] leading-relaxed text-ink-500">
-        合计 {formatMinutes(itinerary.totalMinutes)}：步行 {itinerary.totalWalkMinutes} 分钟（实测）＋ 停留 {stayText(billOf(itinerary))}（模拟，可在「调整」页改）＋ 缓冲 {itinerary.bufferMinutes} 分钟。
+        合计 {formatMinutes(itinerary.totalMinutes)}：步行 {itinerary.totalWalkMinutes} 分钟（
+        {paceMultiplier > 1 ? `实测 × ${paceMultiplier} 换算` : "实测"}）＋ 停留{" "}
+        {stayText(billOf(itinerary))}（模拟，可在「调整」页改）＋ 缓冲 {itinerary.bufferMinutes} 分钟。
       </p>
       {itinerary.stops[0]?.jumpUrl && (
         <div className="mt-2 flex items-center gap-2 rounded-lg border border-line bg-paper px-2.5 py-2">

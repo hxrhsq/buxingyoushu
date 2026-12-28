@@ -195,6 +195,15 @@ export function NegotiationPanel({ plan, factsId }: { plan: PlanController; fact
           {!factsId ? "先点「生成我的路线」，再发起双人协商" : busy ? "正在建立协商…" : "发起双人协商（复用已实测数据，不新增高德调用）"}
         </button>
         {error ? <p className="mt-2 text-xs text-rose-700">{error}</p> : null}
+        {plan.exited && error ? (
+          <button
+            type="button"
+            onClick={leave}
+            className="mt-2 text-xs text-brand-700 underline"
+          >
+            退出失效协商，返回主界面
+          </button>
+        ) : null}
       </section>
     );
   }

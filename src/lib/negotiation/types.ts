@@ -6,6 +6,7 @@ import type {
   VerifiedItinerary,
   WalkingLeg,
 } from "@/lib/types";
+import type { RestPoolPoi } from "../rest-spots.ts";
 
 /** 协商层的全部类型都是纯数据：不含高德、飞猪、百炼的任何运行时依赖。 */
 
@@ -58,6 +59,8 @@ export interface FactSet {
   legs: Record<string, FactEntry>;
   /** 高德明确返回「没有路线」的段：有证据的排除，与「从没测过」是两回事 */
   failedPairs: string[];
+  /** 核验时拉回的周边休息点原始池（可选），供 /api/resolve 零调用重匹配 */
+  restPool?: RestPoolPoi[];
   measuredAt: string;
 }
 
