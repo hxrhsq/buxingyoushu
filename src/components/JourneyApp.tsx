@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CityPicker } from "@/components/CityPicker";
 import { DiscoverPanel } from "@/components/DiscoverPanel";
 import { ElderView } from "@/components/ElderView";
 import { MapPanel } from "@/components/MapPanel";
@@ -23,7 +24,7 @@ import type { MapFeature, MapRouteLine } from "@/components/map/types";
 import { executableOfficial, resolveNegotiationLayout } from "@/lib/negotiation/official-view";
 import { parseCategories } from "@/lib/discovery";
 import { computeRouteProgress } from "@/lib/route-progress";
-import { HOME_CITIES, cityConfigOf } from "@/lib/verification";
+import { HOME_CITIES, cityConfigOf, isPresetCity } from "@/lib/verification";
 import { HotelCard } from "@/components/HotelCard";
 import {
   DEFAULT_PACE_MULTIPLIER,
@@ -69,6 +70,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
     effectiveReport,
     agentScope,
     jointBlocked,
+    verifiedRoute.usedStartKeyword,
   );
   // 双人协商挂在同一份已核验事实层上：不新建第二套数据，也不改单人链路
   // 地图跟着「当前生效行程」走：智能体调整过就用调整后的，否则用（可能已被双方确认版替换过的）核验结果；
@@ -83,9 +85,9 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
   const [stayMinutes, setStayMinutes] = useState<number>(DEFAULT_STAY_MINUTES);
   // 爸妈步速档位（1 / 1.3 / 1.5）：只在「调整」页改，纯本地换算 0 调用
   const [paceMultiplier, setPaceMultiplier] = useState<PaceMultiplier>(DEFAULT_PACE_MULTIPLIER);
-  /** 换起点：默认用城市注册表里的固定起点，用户显式输入后才按新关键词重新核验 */
+  /** 换起点：预设城默认用老城起点；全国自选城默认自动展开可选起点框（留空则按密度聚簇自动定集合点） */
   const [customStartKeyword, setCustomStartKeyword] = useState("");
-  const [showStartEditor, setShowStartEditor] = useState(false);
+  const [showStartEditor, setShowStartEditor] = useState(() => !isPresetCity(city));
   const [elderOpen, setElderOpen] = useState(false);
   const activeItinerary = jointBlocked ? null : (jointRoute ?? soloOverride ?? agent.activeItinerary);
   const activeRestSpots = jointBlocked
@@ -323,7 +325,10 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
   return (
     <div className="flex min-h-dvh flex-col">
       <SiteHeader
-        context={journey.context}
+        context={{
+          ...journey.context,
+          district: verifiedRoute.report?.districtName || journey.context.district,
+        }}
         plan={
           activeItinerary
             ? {
@@ -413,22 +418,41 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
                   </button>
                 ))}
               </div>
-              <p className="mt-2 text-[11px] text-ink-500">
-                默认从「{cityConfigOf(city).start?.name ?? cityConfigOf(city).startKeyword}」出发（老城中心，景点都在旁边）。
-                <button
-                  type="button"
-                  onClick={() => setShowStartEditor((value) => !value)}
-                  className="ml-1 text-brand-700 underline underline-offset-2"
-                >
-                  换起点
-                </button>
-              </p>
+              <CityPicker city={city} onSelectCity={onCityChange} />
+              {isPresetCity(city) ? (
+                <p className="mt-2.5 text-[11px] text-ink-500">
+                  默认从「{cityConfigOf(city).start?.name ?? cityConfigOf(city).startKeyword}」出发（老城中心，景点都在旁边）。
+                  <button
+                    type="button"
+                    onClick={() => setShowStartEditor((value) => !value)}
+                    className="ml-1 text-brand-700 underline underline-offset-2"
+                  >
+                    换起点
+                  </button>
+                </p>
+              ) : (
+                <p className="mx-auto mt-2.5 max-w-md text-[11px] leading-relaxed text-ink-500">
+                  实时探索「{city}」：留空起点时将自动定位景点最密集片区作为集合点，也可直接填您住的酒店或地铁站。
+                  <button
+                    type="button"
+                    onClick={() => setShowStartEditor((value) => !value)}
+                    className="ml-1 text-brand-700 underline underline-offset-2"
+                  >
+                    {showStartEditor ? "收起起点" : "自定义起点"}
+                  </button>
+                </p>
+              )}
               {showStartEditor && (
                 <div className="mx-auto mt-2 flex max-w-xs items-center gap-2">
                   <input
                     value={customStartKeyword}
+                    maxLength={20}
                     onChange={(event) => setCustomStartKeyword(event.target.value)}
-                    placeholder="输入新的起点关键词"
+                    placeholder={
+                      isPresetCity(city)
+                        ? "输入新的起点（酒店 / 地铁站，最多 20 字）"
+                        : "可选：输入酒店 / 地铁站（留空自动选最密片区）"
+                    }
                     aria-label="新的起点关键词"
                     className="w-full rounded-lg border border-line bg-paper px-2.5 py-1.5 text-xs text-ink-700 outline-none focus:border-brand-700"
                   />

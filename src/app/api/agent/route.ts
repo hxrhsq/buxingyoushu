@@ -1,4 +1,4 @@
-import { parseCategories, pickCity, SUPPORTED_CITIES } from "@/lib/discovery";
+import { parseCategories, pickCity, unsupportedCityMessage } from "@/lib/discovery";
 import {
   agentServerStatus,
   exploreWithAgent,
@@ -19,6 +19,7 @@ interface AgentRequestBody {
   stopId?: unknown;
   interests?: unknown;
   categories?: unknown;
+  startKeyword?: unknown;
   planId?: unknown;
 }
 
@@ -187,10 +188,16 @@ export async function POST(request: Request) {
   const cityName = pickCity(body?.cityName);
   if (!cityName) {
     return Response.json(
-      { error: `目前只支持${SUPPORTED_CITIES.join("、")}，收到的 cityName 是「${String(body?.cityName ?? "空").slice(0, 40)}」。` },
+      { error: unsupportedCityMessage(body?.cityName) },
       { status: 400 },
     );
   }
+
+  const rawStart = typeof body?.startKeyword === "string" ? body.startKeyword.trim() : "";
+  const startKeyword =
+    rawStart && rawStart.length <= 20 && !/[\u0000-\u001f\u007f]/.test(rawStart)
+      ? rawStart
+      : undefined;
 
   // 站点 id 与票据都会被服务端拿去做映射键，所以限制长度；内容合法性由 resolveJourney 与会话表判定
   const stopId = typeof body?.stopId === "string" && body.stopId.length <= 64 ? body.stopId : null;
@@ -213,5 +220,5 @@ export async function POST(request: Request) {
   }
 
   // 参数不合法仍是普通 JSON + HTTP 400；进入智能体后改为流式响应
-  return streamAgent(intent, { cityName, stopId, interests, categories, plan }, token);
+  return streamAgent(intent, { cityName, stopId, interests, categories, startKeyword, plan }, token);
 }

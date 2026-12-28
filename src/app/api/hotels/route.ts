@@ -1,4 +1,4 @@
-import { SUPPORTED_CITIES } from "@/lib/discovery";
+import { pickCity, unsupportedCityMessage } from "@/lib/discovery";
 import type { LatLng } from "@/lib/types";
 import { hotelsNearStop } from "@/lib/server/hotels";
 
@@ -20,9 +20,9 @@ export async function POST(request: Request) {
     return Response.json({ error: "请求体不是合法 JSON。" }, { status: 400 });
   }
 
-  const cityName = typeof body.cityName === "string" ? body.cityName.trim() : "";
-  if (!SUPPORTED_CITIES.includes(cityName)) {
-    return Response.json({ error: `目前只支持${SUPPORTED_CITIES.join("、")}。` }, { status: 400 });
+  const cityName = pickCity(body.cityName);
+  if (!cityName) {
+    return Response.json({ error: unsupportedCityMessage(body.cityName) }, { status: 400 });
   }
   const stopName = typeof body.stopName === "string" ? body.stopName.trim() : "";
   if (!stopName || stopName.length > 40 || /[\u0000-\u001f]/.test(stopName)) {

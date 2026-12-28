@@ -184,8 +184,27 @@ export const CITY_CONFIGS: Record<string, CityConfig> = {
   },
 };
 
+export const PRESET_CITIES: readonly string[] = Object.keys(CITY_CONFIGS);
+
+export function isPresetCity(cityName: string): boolean {
+  return Object.prototype.hasOwnProperty.call(CITY_CONFIGS, cityName);
+}
+
+/**
+ * 取城市配置：
+ * - 已在 CITY_CONFIGS 预设的 17 城直接返回人工校验过的片区与默认起点；
+ * - 全国标准城市字典中的其余城市动态生成配置（startKeyword 为空，由核验管线按景点密度自动选集合点，或使用用户自定义起点）。
+ */
 export function cityConfigOf(cityName: string): CityConfig {
-  return CITY_CONFIGS[cityName] ?? CITY_CONFIGS[VERIFY_CITY];
+  const trimmed = cityName.trim();
+  if (!trimmed) return CITY_CONFIGS[VERIFY_CITY];
+  if (isPresetCity(trimmed)) return CITY_CONFIGS[trimmed];
+  return {
+    name: trimmed,
+    districtName: `${trimmed}核心漫游区`,
+    startKeyword: "",
+    districts: [],
+  };
 }
 export const BUDGET_MINUTES = 240;
 

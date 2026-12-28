@@ -4,7 +4,7 @@ import {
   MAX_CATEGORIES_PER_CALL,
   parseCategories,
   pickCity,
-  SUPPORTED_CITIES,
+  unsupportedCityMessage,
 } from "@/lib/discovery";
 import { discoverCity, discoverStatus } from "@/lib/server/discover";
 import { connection } from "next/server";
@@ -36,9 +36,8 @@ export async function POST(request: Request) {
 
   const cityName = pickCity(body?.cityName);
   if (!cityName) {
-    const received = String(body?.cityName ?? "空").slice(0, 40);
     return Response.json(
-      { error: `目前只支持${SUPPORTED_CITIES.join("、")}，收到的 cityName 是「${received}」。` },
+      { error: unsupportedCityMessage(body?.cityName) },
       { status: 400 },
     );
   }

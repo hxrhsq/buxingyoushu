@@ -1,3 +1,10 @@
+import {
+  compareDistricts,
+  fallbackClusterStart,
+  findWalkableCluster,
+  pickAutoStartFromAroundPois,
+  type ClusterCandidate,
+} from "@/lib/city-auto-start";
 import { haversineMeters, wgs84ToGcj02 } from "@/lib/geo";
 import { HANGZHOU_TIME_LABEL } from "@/lib/hangzhou-time";
 import type {
@@ -20,7 +27,6 @@ import type {
 import {
   BUFFER_MINUTES,
   BUDGET_MINUTES,
-  CITY_CONFIGS,
   DATUM_DECISIVE_METERS,
   DEFAULT_VERIFY_CATEGORIES,
   DEVIATION_SUSPECT_METERS,
@@ -41,6 +47,7 @@ import {
   maskAmapKey,
   planWalking,
   readAmapKey,
+  searchAround,
   searchPlace,
 } from "./amap";
 import { discoverCity } from "./discover";
@@ -182,11 +189,18 @@ async function runPipeline(
     return fail(base, log, flyaiProofs, "飞猪返回了成功状态但没有任何候选地点。");
   }
 
-  /* 2. 起点：默认用注册表里实测过的固定起点；只有用户显式换起点时才走 POI 搜索。 */
+  /* 2. 起点：
+   *   - 有实测固定起点且未手动换起点 → 直接用固定坐标（0 次 POI 调用）；
+   *   - 用户显式填了起点关键词，或预设城市带 startKeyword → 走高德 POI 搜索确定起点；
+   *   - 全国自选城市且未填起点（startKeyword 为空）→ 先完成第 3~5 步候选坐标核验，再按最密步行聚簇自动定集合点。
+   */
   let start: RouteStart | null = null;
+  let excludedStartStopId: string | null = null;
+  const needsAutoClusterStart = !explicitStart && !cityConfig.start && !startKeyword;
+
   if (!explicitStart && cityConfig.start) {
     start = { ...cityConfig.start, amapId: "", reason: "固定默认起点：名称、地址与坐标来自实测，避免关键词落错。" };
-  } else {
+  } else if (!needsAutoClusterStart) {
     const startResult = await searchPlace(startKeyword, { region: cityName, pageSize: 10 });
     log.push(startResult.entry);
     if (!startResult.ok || !startResult.data?.length) {
@@ -198,6 +212,9 @@ async function runPipeline(
       );
     }
     start = pickStart(startResult.data, startKeyword, cityName);
+    if (!start) {
+      return fail(base, log, flyaiProofs, `未能从高德返回结果中确定起点「${startKeyword}」。`);
+    }
   }
 
   /* 3. 每个候选做一次高德 POI 搜索，按名称/地址/行政区比对。 */
@@ -215,7 +232,7 @@ async function runPipeline(
   const datum = concludeDatum(preliminary);
 
   /* 5. 按判定出的坐标系给出偏差与匹配状态。 */
-  const matches = preliminary.map((item) => applyDatum(item, datum, cityName));
+  const matches = preliminary.map((item) => applyDatum(item, datum));
   const matchedCount = matches.filter((m) => m.status === "matched").length;
   const suspiciousCount = matches.filter((m) => m.status === "suspicious").length;
   const unverifiedCount = matches.filter((m) => m.status === "unverified").length;
@@ -233,9 +250,6 @@ async function runPipeline(
     rejections.push({ name: match.name, reason: match.routableReason || match.reason || "未通过地理核验" });
   }
 
-  if (!start) {
-    return fail(base, log, flyaiProofs, "起点未能确定。");
-  }
   if (routable.length < MIN_STOPS) {
     return {
       ...base,
@@ -257,8 +271,60 @@ async function runPipeline(
     };
   }
 
+  let clusterDispersed = false;
+  if (needsAutoClusterStart) {
+    const clusterCandidates: ClusterCandidate[] = routable.map((m) => ({
+      id: m.flyaiId,
+      name: m.name,
+      position: m.routablePosition as LatLng,
+      status: m.status,
+      adname: m.amap?.adname ?? null,
+      address: m.amap?.address ?? null,
+      amapId: m.amap?.id ?? null,
+    }));
+    const cluster = findWalkableCluster(clusterCandidates);
+    if (cluster) {
+      base.districtName = cluster.districtLabel;
+      clusterDispersed = cluster.dispersed;
+      const aroundResult = await searchAround(cluster.center, {
+        radius: 650,
+        types: "150500|110101|110105|190301",
+        pageSize: 10,
+      });
+      log.push(aroundResult.entry);
+      const stopPositions = clusterCandidates.map((item) => item.position);
+      const aroundStart = aroundResult.ok && aroundResult.data
+        ? pickAutoStartFromAroundPois(aroundResult.data, cluster, stopPositions, cityName)
+        : null;
+      if (aroundStart) {
+        start = aroundStart;
+      } else {
+        const fallback = fallbackClusterStart(cluster, clusterCandidates, cityName);
+        start = fallback.start;
+        excludedStartStopId = fallback.excludedStopId;
+        if (excludedStartStopId) {
+          const promoted = routable.find((item) => item.flyaiId === excludedStartStopId);
+          if (promoted) {
+            rejections.push({
+              name: promoted.name,
+              reason: "该城未搜到独立地铁站/公园集合点，已将该核心地标设为出发集合点，不再重复作为途经站",
+            });
+          }
+        }
+      }
+    }
+  }
+
+  if (!start) {
+    return fail(base, log, flyaiProofs, "起点未能确定。");
+  }
+
+  const planningRoutable = excludedStartStopId
+    ? routable.filter((item) => item.flyaiId !== excludedStartStopId)
+    : routable;
+
   /* 6. 起点→每个已核验候选的真实步行距离与耗时（不用直线距离替代）。 */
-  const fromStart = await mapLimit(routable, CONCURRENCY, async (match) => {
+  const fromStart = await mapLimit(planningRoutable, CONCURRENCY, async (match) => {
     const position = match.routablePosition as LatLng;
     const straight = haversineMeters(start.position, position);
     if (straight > MAX_STRAIGHT_LINE_METERS) {
@@ -278,6 +344,11 @@ async function runPipeline(
     rejections.push({ name: item.match.name, reason: item.skipped as string });
   }
 
+  const dispersionHint =
+    needsAutoClusterStart || clusterDispersed
+      ? "（该城当前类别候选分布较分散，可在首页点「换起点」输入您住的酒店/片区，或到「核验明细」切换其他类别再试。）"
+      : "";
+
   if (reachable.length < MIN_STOPS) {
     return {
       ...base,
@@ -292,7 +363,7 @@ async function runPipeline(
       unverifiedCount,
       routableCount: routable.length,
       itinerary: null,
-      insufficiency: `地理核验通过 ${routable.length} 个，但只有 ${reachable.length} 个能算出真实步行路线，少于 ${MIN_STOPS} 个，无法组成行程。`,
+      insufficiency: `地理核验通过 ${routable.length} 个，但在 ${MAX_STRAIGHT_LINE_METERS / 1000} 公里步行圈内只有 ${reachable.length} 个能算出真实步行路线，少于 ${MIN_STOPS} 个，无法组成行程。${dispersionHint}`,
       rejections,
       amap: usage(log),
       flyaiProofs,
@@ -389,7 +460,7 @@ async function runPipeline(
       unverifiedCount,
       routableCount: routable.length,
       itinerary: null,
-      insufficiency: describeVerifiedChainFailure(chainAnalysis, pool.length),
+      insufficiency: `${describeVerifiedChainFailure(chainAnalysis, pool.length)}${dispersionHint}`,
       rejections,
       amap: usage(log),
       flyaiProofs,
@@ -431,12 +502,15 @@ async function runPipeline(
     const key = `${START_KEY}->${item.match.flyaiId}`;
     if (!measuredLegs.has(key)) measuredLegs.set(key, item.leg);
   }
+  const factMatches = excludedStartStopId
+    ? matches.filter((item) => item.flyaiId !== excludedStartStopId)
+    : matches;
   const facts = buildFactSet({
     factsId: mintFactsId(),
     cityName,
     categories,
     start,
-    matches,
+    matches: factMatches,
     legs: measuredLegs,
     failedKeys: failedPairKeys,
     restPool: restResult.pool,
@@ -497,7 +571,9 @@ function usage(log: AmapCallLogEntry[]): AmapUsage {
   return {
     keyPresent: Boolean(readAmapKey()),
     keyMask: maskAmapKey(readAmapKey()),
-    placeCalls: log.filter((entry) => entry.api === "place/text" && !entry.fromCache).length,
+    placeCalls: log.filter(
+      (entry) => (entry.api === "place/text" || entry.api === "place/around") && !entry.fromCache,
+    ).length,
     walkingCalls: log.filter((entry) => entry.api === "direction/walking" && !entry.fromCache).length,
     cacheHits: log.filter((entry) => entry.fromCache).length,
     failedCalls: log.filter((entry) => entry.error).length,
@@ -543,16 +619,6 @@ function normalizeName(name: string): string {
   return name.replace(NAME_NOISE, "").toLowerCase();
 }
 
-const CITY_DISTRICTS: Record<string, string[]> = Object.fromEntries(
-  Object.values(CITY_CONFIGS).map((config) => [config.name, config.districts]),
-);
-
-function extractDistrict(text: string | null, cityName: string): string | null {
-  if (!text) return null;
-  const districts = CITY_DISTRICTS[cityName] ?? CITY_DISTRICTS[VERIFY_CITY];
-  return districts.find((district) => text.includes(district)) ?? null;
-}
-
 /**
  * 高德类型码里可以代表「地点本体」的一级类目：
  * 06 购物服务（商业街）、08 体育休闲、11 风景名胜、12 商务住宅（园区）、
@@ -576,6 +642,8 @@ interface PreliminaryMatch {
   nameExact: boolean;
   /** 高德只匹配到类型不符的 POI（餐厅/停车场/车站等），不是地点本体 */
   offType: boolean;
+  /** 飞猪地址提取出的区县名（不依赖手写区县表） */
+  flyaiDistrict: string | null;
   asGcj02Meters: number | null;
   asWgs84Meters: number | null;
 }
@@ -586,7 +654,7 @@ function compareCandidate(
   amapError: string | null,
   cityName: string,
 ): PreliminaryMatch {
-  const flyaiDistrict = extractDistrict(candidate.address, cityName);
+  const knownDistricts = cityConfigOf(cityName).districts;
   const base = {
     flyaiId: candidate.id,
     name: candidate.name,
@@ -620,6 +688,7 @@ function compareCandidate(
       },
       nameExact: false,
       offType: false,
+      flyaiDistrict: null,
       asGcj02Meters: null,
       asWgs84Meters: null,
     };
@@ -636,6 +705,7 @@ function compareCandidate(
       },
       nameExact: false,
       offType: false,
+      flyaiDistrict: null,
       asGcj02Meters: null,
       asWgs84Meters: null,
     };
@@ -667,6 +737,7 @@ function compareCandidate(
       },
       nameExact: false,
       offType: false,
+      flyaiDistrict: null,
       asGcj02Meters: null,
       asWgs84Meters: null,
     };
@@ -674,9 +745,7 @@ function compareCandidate(
 
   const nameExact = Boolean(exact);
   const offType = !scenic;
-  const amapDistrict = chosen.adname;
-  const districtAgrees =
-    flyaiDistrict && amapDistrict ? flyaiDistrict === amapDistrict : null;
+  const districtCheck = compareDistricts(candidate.address, chosen.adname, knownDistricts);
   const addressAgrees = compareAddress(candidate.address, chosen.address);
 
   const asGcj02Meters = candidate.position
@@ -693,7 +762,7 @@ function compareCandidate(
     amap: chosen,
     nameAgrees: nameExact,
     addressAgrees,
-    districtAgrees,
+    districtAgrees: districtCheck.agrees,
     routablePosition: chosen.position,
     routable: false,
     routableReason: "",
@@ -703,7 +772,14 @@ function compareCandidate(
       : "高德未返回该地点的营业时间，无法核实",
   };
 
-  return { match, nameExact, offType, asGcj02Meters, asWgs84Meters };
+  return {
+    match,
+    nameExact,
+    offType,
+    flyaiDistrict: districtCheck.flyaiDistrict,
+    asGcj02Meters,
+    asWgs84Meters,
+  };
 }
 
 function compareAddress(flyaiAddress: string | null, amapAddress: string | null): boolean | null {
@@ -770,7 +846,7 @@ function average(values: number[]): number {
 }
 
 /** 依据判定结果把 preliminary 收敛成最终状态；坐标系没判定时取两种假设里更小的偏差，并写明。 */
-function applyDatum(item: PreliminaryMatch, datum: DatumConclusion, cityName: string): CandidateMatch {
+function applyDatum(item: PreliminaryMatch, datum: DatumConclusion): CandidateMatch {
   const match = { ...item.match };
   if (!match.amap) return match;
 
@@ -799,7 +875,7 @@ function applyDatum(item: PreliminaryMatch, datum: DatumConclusion, cityName: st
 
   if (match.districtAgrees === false) {
     match.status = "suspicious";
-    match.reason = `行政区不一致：飞猪地址指向「${extractDistrict(match.flyaiAddress, cityName) ?? "未知"}」，高德为「${match.amap.adname}」，可能是同名异地`;
+    match.reason = `行政区不一致：飞猪地址指向「${item.flyaiDistrict ?? "未知"}」，高德为「${match.amap.adname}」，可能是同名异地`;
     match.routable = false;
     match.routableReason = "行政区冲突，身份不确定，不参与已验证路线规划";
     return match;
@@ -844,18 +920,29 @@ function applyDatum(item: PreliminaryMatch, datum: DatumConclusion, cityName: st
 const PARK_TYPECODES = ["1101", "1102", "1100"];
 
 function pickStart(pois: AmapPoi[], startKeyword: string, cityName: string): RouteStart | null {
-  const named = pois.filter((poi) => poi.name.includes(startKeyword));
+  const normKey = normalizeName(startKeyword);
+  const named = pois.filter((poi) => {
+    if (poi.name.includes(startKeyword)) return true;
+    const normPoi = normalizeName(poi.name);
+    return Boolean(normKey) && (normPoi.includes(normKey) || normKey.includes(normPoi));
+  });
+  const nonOffice = pois.filter((poi) => !isAdministrativeOfficeName(poi.name));
   const chosen =
     named.find((poi) => PARK_TYPECODES.some((code) => poi.typecode?.startsWith(code))) ??
     named[0] ??
+    nonOffice[0] ??
+    pois[0] ??
     null;
   if (!chosen) return null;
+  const matchedByName = named.includes(chosen);
   return {
     name: chosen.name,
     amapId: chosen.id,
     address: chosen.address,
     position: chosen.position,
-    reason: `高德 POI 搜索「${startKeyword}」（限${cityName}）返回 ${pois.length} 条，取名称含关键词且类型为风景名胜/公园的第一条；坐标为高德实测值，作为四小时步行路线的固定起点。`,
+    reason: matchedByName
+      ? `高德 POI 搜索「${startKeyword}」（限${cityName}）返回 ${pois.length} 条，取名称匹配的「${chosen.name}」；坐标为高德实测值，作为四小时步行路线的出发集合点。`
+      : `高德 POI 搜索「${startKeyword}」（限${cityName}）返回 ${pois.length} 条，取相关度首条「${chosen.name}」的高德实测坐标作为出发集合点。`,
   };
 }
 

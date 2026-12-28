@@ -6,6 +6,7 @@ export interface RouteSnapshot {
   cityName: string;
   report: VerifyReport;
   usedCategories: FlyAiPoiCategory[];
+  usedStartKeyword?: string | null;
 }
 
 export function reportForCity(cityName: string, override: VerifyReport | null, snapshot: RouteSnapshot | null): VerifyReport | null {

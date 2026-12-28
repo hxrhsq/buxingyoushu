@@ -64,6 +64,8 @@ export function useAgent(
   plan: { planId: string; token: string; itinerary?: VerifiedItinerary } | null = null,
   /** 已进入双人协商但还没有可执行的正式版本：不能退回单人会话或旧调整。 */
   executionBlocked = false,
+  /** 当前报告生成时用的自定义起点关键词；回传后命中同一份自定义起点核验缓存 */
+  startKeyword: string | null = null,
 ) {
   const [tokenOverride, setToken] = useState<string | null>(null);
   const [pickedOverride, setPickedStopId] = useState<string | null>(null);
@@ -217,7 +219,16 @@ export function useAgent(
       setArrived({ phase: "loading", error: null, stopId: targetStopId });
       try {
         const result = await requestAgent(
-          { intent: "arrive", cityName: city, stopId: targetStopId, interests, categories, token, planId: plan ? plan.planId : null },
+          {
+            intent: "arrive",
+            cityName: city,
+            stopId: targetStopId,
+            interests,
+            categories,
+            startKeyword,
+            token,
+            planId: plan ? plan.planId : null,
+          },
           (text) => setLive((prev) => ({ ...prev, text: prev.text + text })),
           plan ? plan.token : null,
         );
@@ -239,7 +250,7 @@ export function useAgent(
         await refreshStatus();
       }
     },
-    [arrivalsByStop, arrivedStopIds, categories, city, executionBlocked, interests, plan, refreshStatus, selectedStopId, token],
+    [arrivalsByStop, arrivedStopIds, categories, city, executionBlocked, interests, plan, refreshStatus, selectedStopId, startKeyword, token],
   );
 
   /** 传入 stopId＝「就是这一站」，卡片按钮必须传，否则会买到上一站的讲解；force=true 强制重新调百炼 */

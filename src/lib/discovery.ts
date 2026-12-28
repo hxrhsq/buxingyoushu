@@ -1,4 +1,5 @@
-import { CITY_CONFIGS } from "./verification.ts";
+import { CHINA_CITIES, pickStandardCity } from "./china-cities.ts";
+import { CITY_CONFIGS, isPresetCity } from "./verification.ts";
 import type { DiscoveredPoiMissingField } from "@/lib/types";
 
 /** 浏览器只调这一个站内地址，飞猪凭证与 CLI 调用都留在服务端。 */
@@ -20,10 +21,12 @@ export const DEFAULT_DISCOVER_CATEGORIES: FlyAiPoiCategory[] = ["文创街区"];
 export const MAX_CATEGORIES_PER_CALL = 2;
 
 /**
- * 飞猪按城市搜索。城市只有一个来源：src/lib/verification.ts 的 CITY_CONFIGS。
- * 这里刻意不重复列一遍——两处名单不一致时，报错会指向错的那一边。
+ * 支持的城市全集：17 座已预设老城片区的城市 + 全国 330+ 座标准地级市/自治州/热门县级旅游城。
+ * 统一经白名单字典校验，既开放全国自由选城，又拦截任意拼装字符串与无效输入。
  */
-export const SUPPORTED_CITIES: string[] = Object.keys(CITY_CONFIGS);
+export const SUPPORTED_CITIES: string[] = Array.from(
+  new Set([...Object.keys(CITY_CONFIGS), ...CHINA_CITIES.map((entry) => entry.name)]),
+);
 
 export const MISSING_FIELD_LABELS: Record<DiscoveredPoiMissingField, string> = {
   id: "ID",
@@ -51,8 +54,19 @@ export interface FlyAiServerStatus {
 
 export function pickCity(input: unknown): string | null {
   if (typeof input !== "string") return null;
-  const city = input.trim();
-  return (SUPPORTED_CITIES as readonly string[]).includes(city) ? city : null;
+  if (/[\u0000-\u001f\u007f]/.test(input)) return null;
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  if (isPresetCity(trimmed)) return trimmed;
+  if (trimmed.length >= 3 && trimmed.endsWith("市") && isPresetCity(trimmed.slice(0, -1))) {
+    return trimmed.slice(0, -1);
+  }
+  return pickStandardCity(trimmed);
+}
+
+export function unsupportedCityMessage(received: unknown): string {
+  const safe = String(received ?? "空").slice(0, 40);
+  return `暂不支持城市「${safe}」；请选择中国标准城市（目前已开放济南、南京、扬州、杭州、苏州、成都、厦门等 ${SUPPORTED_CITIES.length} 座城市）。`;
 }
 
 /**

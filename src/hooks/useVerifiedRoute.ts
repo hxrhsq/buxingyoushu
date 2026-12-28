@@ -36,10 +36,19 @@ interface VerificationView {
   override: VerifyReport | null;
   error: string | null;
   requestedCategories: FlyAiPoiCategory[];
+  usedStartKeyword: string | null;
 }
 
 function emptyView(cityName: string, owner: object): VerificationView {
-  return { cityName, owner, rawPhase: "idle", override: null, error: null, requestedCategories: [...DEFAULT_VERIFY_CATEGORIES] };
+  return {
+    cityName,
+    owner,
+    rawPhase: "idle",
+    override: null,
+    error: null,
+    requestedCategories: [...DEFAULT_VERIFY_CATEGORIES],
+    usedStartKeyword: null,
+  };
 }
 
 /**
@@ -69,12 +78,15 @@ export function useVerifiedRoute(cityName: string) {
   const report = reportForCity(cityName, override, snapshot);
   const usedCategories = useMemo(() => categoriesForReport(report, requestedCategories), [report, requestedCategories]);
   const restored = report !== null && report !== override;
+  const usedStartKeyword = restored
+    ? (snapshot?.cityName === cityName ? (snapshot.usedStartKeyword ?? null) : null)
+    : current.usedStartKeyword;
   const phase: VerifyPhase = restored && rawPhase === "idle" ? "done" : rawPhase;
 
   useEffect(() => {
     if (!report?.itinerary) return;
-    saveSnapshot(ROUTE_SNAPSHOT_KEY, { cityName, report, usedCategories });
-  }, [cityName, report, usedCategories]);
+    saveSnapshot(ROUTE_SNAPSHOT_KEY, { cityName, report, usedCategories, usedStartKeyword });
+  }, [cityName, report, usedCategories, usedStartKeyword]);
 
   const fetchStatus = useCallback(async (): Promise<AmapServerStatus | null> => {
     try {
@@ -103,14 +115,15 @@ export function useVerifiedRoute(cityName: string) {
       const request = beginVerification(scope);
       if (!request) return;
       const picked = [...(next?.length ? next : DEFAULT_VERIFY_CATEGORIES)];
+      const normalizedStart = startKeyword?.trim() || null;
       setView((previous) => canApplyVerification(scopeRef.current, request)
         ? { ...(previous.owner === owner ? previous : emptyView(cityName, owner)), requestedCategories: picked, rawPhase: "loading", error: null }
         : previous);
       try {
-        const received = await amap.verifyRoute(cityName, picked, startKeyword);
+        const received = await amap.verifyRoute(cityName, picked, normalizedStart ?? undefined);
         if (received.cityName !== cityName) throw new Error("核验返回的城市与本次请求不一致，已保留上一份报告。");
         setView((previous) => canApplyVerification(scopeRef.current, request)
-          ? { ...previous, override: received, rawPhase: "done", error: null } : previous);
+          ? { ...previous, override: received, usedStartKeyword: normalizedStart, rawPhase: "done", error: null } : previous);
       } catch (caught) {
         // 这一次没跑成：不覆盖上一份成功的结果，页面继续显示已知路线，错误照样如实列出来
         setView((previous) => canApplyVerification(scopeRef.current, request)
@@ -127,7 +140,7 @@ export function useVerifiedRoute(cityName: string) {
     [cityName, owner, fetchStatus],
   );
 
-  return { phase, report, error, status, verify, usedCategories, requestedCategories, restored };
+  return { phase, report, error, status, verify, usedCategories, usedStartKeyword, requestedCategories, restored };
 }
 
 export type VerifiedRoute = ReturnType<typeof useVerifiedRoute>;
