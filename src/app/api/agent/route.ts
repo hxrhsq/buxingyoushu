@@ -5,7 +5,7 @@ import {
   shortenWithAgent,
   type JourneyIntent,
 } from "@/lib/server/agent";
-import { AUTH_FAILURE, readToken } from "@/lib/server/plan-http";
+import { AUTH_FAILURE, readBoundedJson, readToken } from "@/lib/server/plan-http";
 import { identifyRole } from "@/lib/server/plan-store";
 import type { Role } from "@/lib/negotiation/types";
 import type { AdjustResponse, AgentStreamFrame, ExploreResponse } from "@/lib/types";
@@ -134,22 +134,9 @@ function streamAgent(
  * 浏览器只提交意图 + 站点 id + 会话票据，坐标与已核实数据全部由服务端自己取。
  */
 export async function POST(request: Request) {
-  const rawBody = await request.text();
-  // 正常请求只有几百字节。这条上限挡住用巨型 prompt 灌本端点：超限直接 413，不建会话、不进模型。
-  if (rawBody.length > 8_192) {
-    return Response.json(
-      { error: "请求体过大（本端点只接受意图、站点 id、兴趣标签、类别与会话票据）。" },
-      { status: 413 },
-    );
-  }
-  let body: AgentRequestBody | null = null;
-  if (rawBody) {
-    try {
-      body = JSON.parse(rawBody) as AgentRequestBody;
-    } catch {
-      return Response.json({ error: "请求体不是合法 JSON。" }, { status: 400 });
-    }
-  }
+  const parsed = await readBoundedJson(request);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.body as AgentRequestBody;
 
   const intent = body?.intent;
   if (intent !== "arrive" && intent !== "shorten") {

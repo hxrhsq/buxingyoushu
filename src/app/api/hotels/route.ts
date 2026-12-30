@@ -1,6 +1,7 @@
 import { pickCity, unsupportedCityMessage } from "@/lib/discovery";
 import type { LatLng } from "@/lib/types";
 import { hotelsNearStop } from "@/lib/server/hotels";
+import { readBoundedJson } from "@/lib/server/plan-http";
 
 function toLatLng(value: unknown): LatLng | null {
   if (!value || typeof value !== "object") return null;
@@ -13,12 +14,9 @@ function toLatLng(value: unknown): LatLng | null {
 
 /** 路线第一站的周边住宿。body: { cityName, stopName, stopPosition:{lat,lng} } */
 export async function POST(request: Request) {
-  let body: { cityName?: unknown; stopName?: unknown; stopPosition?: unknown };
-  try {
-    body = await request.json();
-  } catch {
-    return Response.json({ error: "请求体不是合法 JSON。" }, { status: 400 });
-  }
+  const parsed = await readBoundedJson(request);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.body as { cityName?: unknown; stopName?: unknown; stopPosition?: unknown };
 
   const cityName = pickCity(body.cityName);
   if (!cityName) {
