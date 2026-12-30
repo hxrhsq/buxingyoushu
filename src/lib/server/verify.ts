@@ -62,7 +62,7 @@ import {
   type VerifiedChain,
 } from "@/lib/verified-chain";
 import type { FlyAiPoiCategory } from "@/lib/discovery";
-import { emptyDiscoveryMessage, nextDiscoveryFallbackCategory, shouldSupplementDiscovery } from "@/lib/discovery";
+import { emptyDiscoveryMessage, nextDiscoveryFallbackCategory, shouldSupplementDiscovery, summarizeDiscovery } from "@/lib/discovery";
 
 if (typeof window !== "undefined") {
   throw new Error("lib/server/verify 只能在 Next.js 服务端加载。");
@@ -160,7 +160,7 @@ async function runPipeline(
     const next = nextDiscoveryFallbackCategory(activeCategories);
     const canSupplement = shouldSupplementDiscovery(report);
     if (!next || !canSupplement) {
-      if (!next && canSupplement) {
+      if (!next && canSupplement && report.discovery?.status === "empty") {
         return { ...report, error: emptyDiscoveryMessage(cityName, activeCategories), insufficiency: null };
       }
       if (!supplemented || report.ok) return report;
@@ -213,17 +213,42 @@ async function runPipelineOnce(
   for (const result of batch.results) {
     if (result.proof) flyaiProofs.push(result.proof);
   }
+  const discovered = dedupeByName(batch.results.flatMap((result) => result.items));
   if (!batch.ok) {
-    return fail(base, log, flyaiProofs, `飞猪候选获取失败，无法核验：${batch.error ?? "未知错误"}`);
+    return {
+      ...fail(base, log, flyaiProofs, `飞猪候选获取失败，无法核验：${batch.error ?? "未知错误"}`),
+      discovery: summarizeDiscovery(batch, discovered.length, discovered.length),
+    };
   }
 
-  const discovered = dedupeByName(batch.results.flatMap((result) => result.items));
   // 行政办公点（居委会一类）在花高德调用之前剔掉；理由后面记进拒绝清单，不静默吞掉
   const officeRejected = discovered.filter((item) => isAdministrativeOfficeName(item.name));
   const candidates = discovered.filter((item) => !isAdministrativeOfficeName(item.name));
   const candidateCount = discovered.length;
-  if (!candidates.length) {
-    return fail(base, log, flyaiProofs, "飞猪返回了成功状态但没有任何候选地点。");
+  const discovery = summarizeDiscovery(batch, candidateCount, candidates.length, MIN_STOPS);
+  if (candidates.length < MIN_STOPS) {
+    return {
+      ...base,
+      ok: false,
+      error: null,
+      discovery,
+      candidateCount,
+      datum: { probes: [], flyaiDatum: null, reason: "有效候选不足 3 个，尚未消耗高德核验调用" },
+      start: null,
+      matches: [],
+      matchedCount: 0,
+      suspiciousCount: 0,
+      unverifiedCount: 0,
+      routableCount: 0,
+      itinerary: null,
+      insufficiency: `当前类别只有 ${candidates.length} 个有效候选，少于组成一条行程所需的 ${MIN_STOPS} 个；将在上游响应正常时尝试补查其它慢游类别。`,
+      rejections: officeRejected.map((item) => ({
+        name: item.name,
+        reason: "名字是行政办公点（居委会/村委会一类），不适合作为步行终点；未消耗高德调用",
+      })),
+      amap: usage(log),
+      flyaiProofs,
+    };
   }
 
   /* 2. 起点：

@@ -117,8 +117,12 @@ export interface FlyAiCallProof {
   cacheHit: boolean;
 }
 
+export type DiscoverCategoryStatus = "ok" | "empty" | "error";
+
 export interface DiscoverCategoryResult {
   category: string;
+  /** 结构化状态：只有 empty 允许触发自动补查，字段异常与上游故障均为 error。 */
+  status: DiscoverCategoryStatus;
   items: DiscoveredPoi[];
   /** null 表示该类别调用成功且有数据 */
   error: string | null;
@@ -136,6 +140,16 @@ export interface DiscoverBatch {
   ok: boolean;
   error: string | null;
   results: DiscoverCategoryResult[];
+}
+
+export type DiscoveryDecisionStatus = "empty" | "insufficient" | "ready" | "unavailable";
+
+export interface DiscoverySummary {
+  status: DiscoveryDecisionStatus;
+  /** 同名去重后的候选数，包含随后被行政办公点规则排除的条目。 */
+  candidateCount: number;
+  /** 剔除行政办公点后的可用候选数。 */
+  usableCandidateCount: number;
 }
 
 /* ── 第三阶段：高德地理验证与四小时路线可行性校验 ───────────────────── */
@@ -454,6 +468,8 @@ export interface VerifyReport {
   categories: string[];
   /** 用户本次明确请求的类别；用于区分自动补查与生成后手动改选 */
   requestedCategories?: string[];
+  /** 候选阶段失败时的结构化补查依据；成功或进入高德后的失败可为空。 */
+  discovery?: DiscoverySummary;
   candidateCount: number;
   datum: DatumConclusion;
   start: RouteStart | null;

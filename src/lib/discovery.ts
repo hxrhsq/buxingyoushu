@@ -1,6 +1,6 @@
 import { CHINA_CITIES, pickStandardCity } from "./china-cities.ts";
 import { CITY_CONFIGS, isPresetCity } from "./verification.ts";
-import type { DiscoveredPoiMissingField, VerifyReport } from "@/lib/types";
+import type { DiscoverBatch, DiscoveredPoiMissingField, DiscoverySummary, VerifyReport } from "@/lib/types";
 
 /** 浏览器只调这一个站内地址，飞猪凭证与 CLI 调用都留在服务端。 */
 export const DISCOVER_ENDPOINT = "/api/discover";
@@ -104,7 +104,7 @@ export function sameCategories(left: readonly string[], right: readonly string[]
   return a.size === b.size && [...a].every((category) => b.has(category));
 }
 
-/** 只有当前类别没有任何可用候选才补查；已有候选但路线不成立时如实报告，不无限扩类。 */
+/** 有效候选不足 3 条才补查；已有足够候选但路线不成立时如实报告，不无限扩类。 */
 export const DISCOVERY_FALLBACK_ORDER: readonly FlyAiPoiCategory[] = [
   "公园乐园",
   "博物馆",
@@ -122,13 +122,31 @@ export function nextDiscoveryFallbackCategory(requested: readonly string[]): Fly
   return DISCOVERY_FALLBACK_ORDER.find((category) => !used.has(category)) ?? null;
 }
 
-/** 数据为空才补查；已有候选后的核验失败、外部服务故障都不继续增加调用。 */
+export function summarizeDiscovery(
+  batch: DiscoverBatch,
+  candidateCount: number,
+  usableCandidateCount: number,
+  minimumCandidates = 3,
+): DiscoverySummary {
+  const enough = usableCandidateCount >= minimumCandidates;
+  const hasError = batch.results.some((result) => result.status === "error");
+  return {
+    status: enough
+      ? "ready"
+      : hasError
+        ? "unavailable"
+        : candidateCount === 0
+          ? "empty"
+          : "insufficient",
+    candidateCount,
+    usableCandidateCount,
+  };
+}
+
+/** 仅在真实响应有效且有效候选不足 3 条时补查；上游或字段异常不得扩大调用。 */
 export function shouldSupplementDiscovery(report: VerifyReport): boolean {
-  if (report.ok || report.amap.log.length > 0 || !report.flyaiProofs.length) return false;
-  const flyaiCompleted = report.flyaiProofs.every((proof) => proof.exitCode === 0 && proof.stdoutBytes > 0);
-  if (!flyaiCompleted) return false;
-  if (report.error?.includes("飞猪返回非成功状态") || report.error?.includes("输出不是合法 JSON")) return false;
-  return true;
+  if (report.ok) return false;
+  return report.discovery?.status === "empty" || report.discovery?.status === "insufficient";
 }
 
 export function emptyDiscoveryMessage(cityName: string, attempted: readonly string[]): string {

@@ -22,6 +22,7 @@ import {
   nextDiscoveryFallbackCategory,
   pickCity,
   shouldSupplementDiscovery,
+  summarizeDiscovery,
   SUPPORTED_CITIES,
 } from "../src/lib/discovery.ts";
 import { haversineMeters } from "../src/lib/geo.ts";
@@ -190,54 +191,38 @@ check("九类白名单分层：界面仍三类，六个慢游兜底层不含高�
   }
 });
 
-check("默认两类为空后优先公园和博物馆，出现候选或九类查完即停止", () => {
+check("默认两类为空后优先公园和博物馆，不足 3 条才继续补查", () => {
   const initial = ["自然风光", "文创街区"];
   assert.equal(nextDiscoveryFallbackCategory(initial), "公园乐园");
   assert.equal(nextDiscoveryFallbackCategory([...initial, "公园乐园"]), "博物馆");
   assert.equal(nextDiscoveryFallbackCategory(FLYAI_POI_CATEGORIES), null);
 });
 
-check("自动补查只处理空候选，已有候选后的路线失败和外部故障不扩大调用", () => {
-  const report = (overrides = {}) => ({
+check("候选摘要区分空、不足、足够和上游异常", () => {
+  const batch = (statuses) => ({ results: statuses.map((status) => ({ status })) });
+  assert.deepEqual(summarizeDiscovery(batch(["empty", "empty"]), 0, 0), {
+    status: "empty", candidateCount: 0, usableCandidateCount: 0,
+  });
+  assert.equal(summarizeDiscovery(batch(["ok", "empty"]), 1, 1).status, "insufficient");
+  assert.equal(summarizeDiscovery(batch(["ok"]), 3, 2).status, "insufficient");
+  assert.equal(summarizeDiscovery(batch(["ok", "empty"]), 3, 3).status, "ready");
+  assert.equal(summarizeDiscovery(batch(["ok", "error"]), 1, 1).status, "unavailable");
+  assert.equal(summarizeDiscovery(batch(["ok", "error"]), 3, 3).status, "ready", "已有足够候选时部分类别故障不阻断路线");
+});
+
+check("自动补查只处理确认不足 3 条，字段/上游故障和路线失败不扩大调用", () => {
+  const report = (status, overrides = {}) => ({
     ok: false,
-    error: "飞猪返回成功但 itemList 为空",
-    insufficiency: null,
-    routableCount: 0,
-    flyaiProofs: [{ exitCode: 0, stdoutBytes: 64 }],
-    amap: { failedCalls: 0, log: [] },
+    discovery: { status, candidateCount: status === "empty" ? 0 : 1, usableCandidateCount: status === "empty" ? 0 : 1 },
     ...overrides,
   });
 
-  assert.equal(shouldSupplementDiscovery(report()), true, "飞猪空候选应补查");
-  assert.equal(
-    shouldSupplementDiscovery(report({
-      error: null,
-      insufficiency: "8 公里步行圈内不足 3 站",
-      routableCount: 3,
-      amap: { failedCalls: 0, log: [{}] },
-    })),
-    false,
-    "已有候选但路线不成立时不继续扩类",
-  );
-  assert.equal(shouldSupplementDiscovery(report({ ok: true })), false, "已成功就停止");
-  assert.equal(
-    shouldSupplementDiscovery(report({ flyaiProofs: [], error: "缺少 FLYAI_API_KEY" })),
-    false,
-    "凭证缺失不补查",
-  );
-  assert.equal(
-    shouldSupplementDiscovery(report({ amap: { failedCalls: 3, log: [{}, {}, {}] } })),
-    false,
-    "高德整体故障不继续购买候选",
-  );
-  assert.equal(
-    shouldSupplementDiscovery(report({
-      error: "MCP HTTP 429: Rate limit exceeded",
-      flyaiProofs: [{ exitCode: 1, stdoutBytes: 0 }],
-    })),
-    false,
-    "飞猪限流或 CLI 异常立即停止",
-  );
+  assert.equal(shouldSupplementDiscovery(report("empty")), true, "确认空候选应补查");
+  assert.equal(shouldSupplementDiscovery(report("insufficient")), true, "1–2 条有效候选应继续补查");
+  assert.equal(shouldSupplementDiscovery(report("ready")), false, "达到 3 条即停止");
+  assert.equal(shouldSupplementDiscovery(report("unavailable")), false, "字段或上游异常立即停止");
+  assert.equal(shouldSupplementDiscovery(report("empty", { ok: true })), false, "已成功就停止");
+  assert.equal(shouldSupplementDiscovery({ ok: false, error: "高德整体故障" }), false, "进入高德后的路线失败不扩类");
 });
 
 check("九类均为空时返回面向用户的明确提示，不罗列九条 CLI 错误", () => {

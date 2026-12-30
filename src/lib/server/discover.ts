@@ -133,7 +133,7 @@ function failedBatch(
     fetchedAt,
     ok: false,
     error,
-    results: categories.map((category) => ({ category, items: [], error, proof: null })),
+    results: categories.map((category) => ({ category, status: "error", items: [], error, proof: null })),
   };
 }
 
@@ -174,7 +174,7 @@ function asCacheHit(result: DiscoverCategoryResult): DiscoverCategoryResult {
 
 function isConfirmedEmptyResult(result: DiscoverCategoryResult): boolean {
   return Boolean(
-    result.error?.includes("itemList 为空") &&
+    result.status === "empty" &&
     result.items.length === 0 &&
     result.proof?.exitCode === 0 &&
     result.proof.rawItemCount === 0,
@@ -190,7 +190,7 @@ async function callCategory(
   if (spawnTimestamps.length >= HOURLY_CALL_CAP) {
     const error = `本小时真实调用已达上限（${HOURLY_CALL_CAP} 次），已拒绝新的调用以避免继续产生费用。请等待缓存过期或下个整点。`;
     console.warn(`[flyai] ${error}`);
-    return { category, items: [], error, proof: null };
+    return { category, status: "error", items: [], error, proof: null };
   }
 
   spawnTimestamps.push(Date.now());
@@ -212,7 +212,7 @@ async function callCategory(
   );
 
   if (run.error) {
-    return { category, items: [], error: run.error, proof: { ...proof, rawItemCount: 0 } };
+    return { category, status: "error", items: [], error: run.error, proof: { ...proof, rawItemCount: 0 } };
   }
   return parsePoiPayload(category, run.stdout, proof);
 }
@@ -236,6 +236,7 @@ export function parsePoiPayload(
   } catch (error) {
     return {
       category,
+      status: "error",
       items: [],
       proof: { ...proof, rawItemCount: 0 },
       error: `flyai 输出不是合法 JSON：${(error as Error).message}；输出开头：${tail(stdout, 200)}`,
@@ -245,6 +246,7 @@ export function parsePoiPayload(
   if (payload.status !== 0) {
     return {
       category,
+      status: "error",
       items: [],
       proof: { ...proof, rawItemCount: 0 },
       error: `飞猪返回非成功状态：status=${payload.status} message=${payload.message ?? "无"}${
@@ -253,7 +255,17 @@ export function parsePoiPayload(
     };
   }
 
-  const rawList = Array.isArray(payload.data?.itemList) ? (payload.data?.itemList ?? []) : [];
+  if (!Array.isArray(payload.data?.itemList)) {
+    return {
+      category,
+      status: "error",
+      items: [],
+      proof: { ...proof, rawItemCount: 0 },
+      error: "飞猪成功响应缺少有效的 data.itemList 数组，已停止自动补查。",
+    };
+  }
+
+  const rawList = payload.data.itemList;
   const items = rawList.flatMap((raw, index) => {
     const poi = toDiscoveredPoi(raw, category, index, proof.invokedAt);
     return poi ? [poi] : [];
@@ -261,16 +273,18 @@ export function parsePoiPayload(
   const fullProof: FlyAiCallProof = { ...proof, rawItemCount: rawList.length };
 
   if (!items.length) {
+    const confirmedEmpty = rawList.length === 0;
     return {
       category,
+      status: confirmedEmpty ? "empty" : "error",
       items: [],
       proof: fullProof,
-      error: rawList.length
-        ? `飞猪返回 ${rawList.length} 条数据，但全部缺少 name 字段，已丢弃。`
-        : "飞猪返回成功但 itemList 为空，该类别在这个城市可能没有收录。",
+      error: confirmedEmpty
+        ? "飞猪返回成功但 itemList 为空，该类别在这个城市可能没有收录。"
+        : `飞猪返回 ${rawList.length} 条数据，但全部缺少 name 字段，已丢弃并停止自动补查。`,
     };
   }
-  return { category, items, proof: fullProof, error: null };
+  return { category, status: "ok", items, proof: fullProof, error: null };
 }
 
 function toText(value: unknown): string | null {
