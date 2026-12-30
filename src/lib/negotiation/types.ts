@@ -1,4 +1,5 @@
 import type {
+  AuxiliaryLookupStatus,
   LatLng,
   MatchStatus,
   OpeningStatus,
@@ -61,6 +62,8 @@ export interface FactSet {
   failedPairs: string[];
   /** 核验时拉回的周边休息点原始池（可选），供 /api/resolve 零调用重匹配 */
   restPool?: RestPoolPoi[];
+  restStatus?: AuxiliaryLookupStatus;
+  restErrors?: string[];
   measuredAt: string;
 }
 

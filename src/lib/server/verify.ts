@@ -545,7 +545,7 @@ async function runPipelineOnce(
   const itinerary = sourceAudit.itinerary;
 
   /* 沿途无障碍洗手间：整趟只查一次 place/text（types=200303），命中缓存为 0 新增。
-     失败不阻断核验本身，只是这块如实写查不到。 */
+     失败不阻断核验本身，但状态必须标为 failed，不能写成确认没查到。 */
   const toilets = await lookupToilets(
     cityName,
     [
@@ -576,6 +576,8 @@ async function runPipelineOnce(
     legs: measuredLegs,
     failedKeys: failedPairKeys,
     restPool: restResult.pool,
+    restStatus: restResult.lookup.status,
+    restErrors: restResult.lookup.errors,
   });
 
   return {

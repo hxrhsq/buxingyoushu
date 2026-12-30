@@ -77,6 +77,8 @@ export function buildFactSet(input: {
   legs: Map<string, WalkingLeg>;
   failedKeys: string[];
   restPool?: RestPoolPoi[];
+  restStatus?: FactSet["restStatus"];
+  restErrors?: string[];
 }): FactSet {
   const measuredAt = new Date().toISOString();
   const routable = input.matches.filter((match) => match.routable && match.routablePosition);
@@ -115,6 +117,8 @@ export function buildFactSet(input: {
     legs,
     failedPairs: input.failedKeys.filter((key) => !legs[key]),
     ...(input.restPool ? { restPool: input.restPool } : {}),
+    ...(input.restStatus ? { restStatus: input.restStatus } : {}),
+    ...(input.restErrors?.length ? { restErrors: input.restErrors } : {}),
     measuredAt,
   };
 }

@@ -53,6 +53,8 @@ export async function lookupRestSpots(
     return {
       lookup: {
         cityName,
+        status: "empty",
+        errors: [],
         found: 0,
         byStop: [],
         byLeg: [],
@@ -69,6 +71,9 @@ export async function lookupRestSpots(
   let newCalls = 0;
   let totalCalls = 0;
   let cacheHits = 0;
+  let successfulCalls = 0;
+  let failedCalls = 0;
+  const errors: string[] = [];
 
   const queryCircle = async (center: LatLng, radius: number) => {
     totalCalls += 1;
@@ -83,7 +88,11 @@ export async function lookupRestSpots(
     if (result.entry.fromCache) cacheHits += 1;
     else if (result.ok || result.entry.httpStatus !== null) newCalls += 1;
     if (result.ok && result.data) {
+      successfulCalls += 1;
       for (const poi of result.data) rawPois.push(toRestPoolPoi(poi));
+    } else {
+      failedCalls += 1;
+      errors.push(result.error ?? result.entry.error ?? "高德休息点周边查询失败。");
     }
   };
 
@@ -112,6 +121,8 @@ export async function lookupRestSpots(
   const lookup = matchItineraryRestSpots(cityName, itinerary, pool, {
     newCalls,
     fromCache: totalCalls > 0 && cacheHits === totalCalls,
+    status: failedCalls === 0 ? (pool.length > 0 ? "ok" : "empty") : successfulCalls > 0 ? "partial" : "failed",
+    errors,
   });
 
   return { lookup, pool };

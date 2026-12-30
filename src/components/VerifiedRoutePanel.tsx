@@ -3,11 +3,13 @@ import { amapWalkNavUrl } from "@/lib/geo";
 import { formatHangzhouDateTime } from "@/lib/hangzhou-time";
 import { computeReturnStraightLineMeters, computeRouteProgress } from "@/lib/route-progress";
 import { AgentPanel } from "@/components/AgentPanel";
+import { AuxiliaryLookupNotices } from "@/components/AuxiliaryLookupNotices";
 import { MidLegRestNode, StopRestSpotLine } from "@/components/RestSpotNote";
 import { StopPhoto } from "@/components/StopPhoto";
 import { StopToiletLine } from "@/components/ToiletNote";
 import { QrCodeLink } from "@/components/QrCodeLink";
 import { sameCategories, type FlyAiPoiCategory } from "@/lib/discovery";
+import { auxiliaryLookupStatusLabel } from "@/lib/verification-view";
 import type { VerifiedRoute, VerifyPhase } from "@/hooks/useVerifiedRoute";
 import type { AgentController } from "@/hooks/useAgent";
 import { MATCH_STATUS_LABELS, OPENING_STATUS_LABELS } from "@/lib/verification";
@@ -143,6 +145,8 @@ export function VerifiedRoutePanel({
       )}
       {!official && loading && <p className="mt-2 text-[11px] text-ink-500">正在核验新类别，下方仍是旧结果。</p>}
 
+      <AuxiliaryLookupNotices toilets={report?.toilets} restSpots={effectiveRestSpots} />
+
       {!official && route.error && (
         <div className="mt-3 rounded-xl border border-red-500/30 bg-red-500/5 p-3">
           <p className="text-[11px] font-semibold text-red-600">
@@ -244,14 +248,17 @@ export function AuditDetails({ report }: { report: VerifyReport | null }) {
         <p className="mt-1 text-[10px] text-ink-500" data-testid="audit-rest-spots">
           沿途休息点：周边搜索新增 {report.restSpots.newCalls} 次
           {report.restSpots.fromCache ? "（含缓存）" : ""} · 候选池 {report.restSpots.found} 处 · 覆盖{" "}
-          {report.restSpots.byStop.length} 站周边 / {report.restSpots.byLeg.length} 段长路中途。
+          {report.restSpots.byStop.length} 站周边 / {report.restSpots.byLeg.length} 段长路中途 · 状态：
+          {auxiliaryLookupStatusLabel(report.restSpots.status)}。
+          {report.restSpots.errors?.length ? ` 异常：${report.restSpots.errors.join("；")}` : ""}
         </p>
       )}
       {report.toilets && (
         <p className="mt-1 text-[10px] text-ink-500" data-testid="audit-toilets">
           无障碍厕所：周边检索新增 {report.toilets.newCalls} 次
           {report.toilets.fromCache ? "（命中缓存）" : ""} · 候选 {report.toilets.found} 处 · 已匹配{" "}
-          {report.toilets.nearest.length} 处锚点。
+          {report.toilets.nearest.length} 处锚点 · 状态：{auxiliaryLookupStatusLabel(report.toilets.status)}。
+          {report.toilets.errors?.length ? ` 异常：${report.toilets.errors.join("；")}` : ""}
         </p>
       )}
       <CountLine report={report} />

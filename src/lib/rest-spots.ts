@@ -1,4 +1,5 @@
 import type {
+  AuxiliaryLookupStatus,
   LatLng,
   LegRestSpot,
   RestSpotCandidate,
@@ -365,7 +366,12 @@ export function matchItineraryRestSpots(
   cityName: string,
   itinerary: Pick<VerifiedItinerary, "stops" | "legs" | "assumedStartAt" | "totalMinutes">,
   rawPool: readonly RestPoolPoi[],
-  meta: { newCalls: number; fromCache: boolean } = { newCalls: 0, fromCache: false },
+  meta: {
+    newCalls: number;
+    fromCache: boolean;
+    status?: AuxiliaryLookupStatus;
+    errors?: string[];
+  } = { newCalls: 0, fromCache: false },
 ): RestSpotLookup {
   const pool = dedupeRestPool(rawPool);
   const startDate = itinerary.assumedStartAt ? new Date(itinerary.assumedStartAt) : new Date();
@@ -437,6 +443,8 @@ export function matchItineraryRestSpots(
 
   return {
     cityName,
+    status: meta.status ?? (pool.length > 0 ? "ok" : "empty"),
+    errors: meta.errors ?? [],
     found: pool.length,
     byStop,
     byLeg,

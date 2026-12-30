@@ -163,10 +163,12 @@ export async function POST(request: Request) {
 
   const execution = canExecuteSolo(solve.solve.best, constraints);
   const restSpots =
-    facts.restPool?.length && solve.solve.best
+    facts.restPool && solve.solve.best
       ? matchItineraryRestSpots(facts.cityName, solve.solve.best, facts.restPool, {
           newCalls: 0,
           fromCache: true,
+          status: facts.restStatus,
+          errors: facts.restErrors,
         })
       : null;
 

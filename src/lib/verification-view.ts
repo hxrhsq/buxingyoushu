@@ -1,5 +1,5 @@
 import { parseCategories, type FlyAiPoiCategory } from "./discovery.ts";
-import type { VerifyReport } from "./types.ts";
+import type { AuxiliaryLookupStatus, VerifyReport } from "./types.ts";
 
 /** 保留已有 sessionStorage 格式；旧 usedCategories 只供兼容，不作为报告来源。 */
 export interface RouteSnapshot {
@@ -26,6 +26,20 @@ export function shouldRenderVerifiedRoutePanel(
   feedback: { report: VerifyReport | null; error: string | null },
 ): boolean {
   return hasRoute || feedback.report !== null || feedback.error !== null;
+}
+
+export function auxiliaryLookupStatusLabel(status: AuxiliaryLookupStatus | undefined): string {
+  if (!status) return "旧记录未标注";
+  return { ok: "查询成功", empty: "确认无候选", partial: "部分查询失败", failed: "查询失败" }[status];
+}
+
+export function auxiliaryLookupNotice(
+  label: string,
+  lookup: { status?: AuxiliaryLookupStatus } | null | undefined,
+): string | null {
+  if (lookup?.status === "failed") return `${label}查询失败，不能据此判断沿途是否有相关设施。`;
+  if (lookup?.status === "partial") return `${label}部分区域查询失败；已展示成功结果，未覆盖区域不能视为没有相关设施。`;
+  return null;
 }
 
 export {

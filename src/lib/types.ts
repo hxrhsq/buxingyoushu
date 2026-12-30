@@ -389,8 +389,13 @@ export interface NearestToilet {
   amapId: string;
 }
 
+export type AuxiliaryLookupStatus = "ok" | "empty" | "partial" | "failed";
+
 export interface ToiletLookup {
   cityName: string;
+  /** 旧快照可能缺省；新请求明确区分查询成功、确认空、部分失败与全部失败。 */
+  status?: AuxiliaryLookupStatus;
+  errors?: string[];
   /** 本次高德一共返回多少条该类 POI */
   found: number;
   nearest: NearestToilet[];
@@ -446,6 +451,9 @@ export interface LegRestSpot {
 
 export interface RestSpotLookup {
   cityName: string;
+  /** 旧快照可能缺省；partial 表示仍有可用候选，但覆盖并不完整。 */
+  status?: AuxiliaryLookupStatus;
+  errors?: string[];
   /** 本次去重后的休息点候选总数 */
   found: number;
   /** 按站点聚合的周边休息点（MVP） */
