@@ -219,9 +219,9 @@ async function callCategory(
 
 interface PoiEnvelope {
   status?: number;
-  message?: string;
+  message?: string | null;
   systemMessage?: string | null;
-  data?: { itemList?: unknown[] };
+  data?: { itemList?: unknown[] } | null;
 }
 
 /** 导出仅供零付费夹具测试：解析是纯函数，不发起任何调用。 */
@@ -255,17 +255,19 @@ export function parsePoiPayload(
     };
   }
 
-  if (!Array.isArray(payload.data?.itemList)) {
+  // 飞猪真实空类别信封（实测遂宁文创街区）：{"data":null,"message":"empty","status":0,"systemMessage":null}
+  const explicitEmpty = payload.data === null && (payload.message ?? "").trim().toLowerCase() === "empty";
+  if (!explicitEmpty && !Array.isArray(payload.data?.itemList)) {
     return {
       category,
       status: "error",
       items: [],
       proof: { ...proof, rawItemCount: 0 },
-      error: "飞猪成功响应缺少有效的 data.itemList 数组，已停止自动补查。",
+      error: "飞猪成功响应缺少有效的 data.itemList 数组（非 empty 信封），已停止自动补查。",
     };
   }
 
-  const rawList = payload.data.itemList;
+  const rawList = explicitEmpty ? [] : payload.data?.itemList ?? [];
   const items = rawList.flatMap((raw, index) => {
     const poi = toDiscoveredPoi(raw, category, index, proof.invokedAt);
     return poi ? [poi] : [];

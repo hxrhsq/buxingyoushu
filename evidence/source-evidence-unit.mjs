@@ -77,6 +77,11 @@ check("结构化解析状态区分正常、确认空、字段异常和响应异�
   assert.equal(invalidFields.status, "error");
   assert.match(invalidFields.error, /停止自动补查/);
   assert.equal(parsePoiPayload("文创街区", JSON.stringify({ status: 0, data: {} }), PROOF).status, "error");
+  // 飞猪线上真实空类别返回（遂宁文创街区实测 64 字节）必须算确认空，不能阻断补查
+  const realEmpty = parsePoiPayload("文创街区", '{"data":null,"message":"empty","status":0,"systemMessage":null}', PROOF);
+  assert.equal(realEmpty.status, "empty");
+  assert.deepEqual(realEmpty.items, []);
+  assert.equal(parsePoiPayload("文创街区", JSON.stringify({ status: 0, data: null, message: "other" }), PROOF).status, "error");
   assert.equal(parsePoiPayload("文创街区", "not-json", PROOF).status, "error");
   assert.equal(parsePoiPayload("文创街区", JSON.stringify({ status: 429 }), PROOF).status, "error");
 });
