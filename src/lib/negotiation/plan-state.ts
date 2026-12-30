@@ -131,7 +131,7 @@ export type ResultCode =
   | "no-solution"
   | "not-confirmable"
   | "plan-dead"
-  /** 内存里改了但快照没写成功：不能对用户宣称已保存 */
+  /** 草稿快照没写成功：本次修改未提交，内存与磁盘仍保持原版本 */
   | "persist-failed"
   | "idempotent-replay";
 
