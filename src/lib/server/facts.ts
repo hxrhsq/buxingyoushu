@@ -27,12 +27,18 @@ export const MAX_FACT_SETS = 120;
 interface FactRecord {
   /** 原始采集时间（严格用于 6 小时实测有效期判定，不因读取悄悄续期） */
   measuredAtMs: number;
-  /** 最近一次访问时间（仅用于超容量时的 LRU 淘汰，避免踢掉正在操作的活跃用户） */
-  lastAccessedAt: number;
+  /** 单调访问序号：即使同一毫秒发生多次读写，LRU 顺序仍严格且确定。 */
+  lastAccessSequence: number;
   facts: FactSet;
 }
 
 const factStore = new Map<string, FactRecord>();
+let factAccessSequence = 0;
+
+function nextFactAccessSequence(): number {
+  factAccessSequence += 1;
+  return factAccessSequence;
+}
 
 export interface FactSummary {
   factsId: string;
@@ -53,7 +59,7 @@ function pruneFacts(): void {
     if (record.measuredAtMs < cutoff) factStore.delete(key);
   }
   while (factStore.size > MAX_FACT_SETS) {
-    const oldest = [...factStore.entries()].sort((a, b) => a[1].lastAccessedAt - b[1].lastAccessedAt)[0];
+    const oldest = [...factStore.entries()].sort((a, b) => a[1].lastAccessSequence - b[1].lastAccessSequence)[0];
     factStore.delete(oldest[0]);
   }
 }
@@ -115,7 +121,7 @@ export function buildFactSet(input: {
 
 export function putFactSet(facts: FactSet): FactSummary {
   const now = Date.now();
-  factStore.set(facts.factsId, { measuredAtMs: now, lastAccessedAt: now, facts });
+  factStore.set(facts.factsId, { measuredAtMs: now, lastAccessSequence: nextFactAccessSequence(), facts });
   pruneFacts();
   return factsSummaryOf(facts);
 }
@@ -128,7 +134,7 @@ export function putFactSet(facts: FactSet): FactSummary {
 export function restoreFactSet(facts: FactSet): FactSummary {
   const at = Date.parse(facts.measuredAt);
   const measuredAtMs = Number.isNaN(at) ? 0 : at;
-  factStore.set(facts.factsId, { measuredAtMs, lastAccessedAt: Date.now(), facts });
+  factStore.set(facts.factsId, { measuredAtMs, lastAccessSequence: nextFactAccessSequence(), facts });
   pruneFacts();
   return factsSummaryOf(facts);
 }
@@ -152,7 +158,7 @@ export function getFactSet(factsId: string): FactSet | null {
   pruneFacts();
   const record = factStore.get(factsId);
   if (!record) return null;
-  record.lastAccessedAt = Date.now();
+  record.lastAccessSequence = nextFactAccessSequence();
   return record.facts;
 }
 
