@@ -74,12 +74,41 @@ export function authFailure(code: keyof typeof AUTH_FAILURE) {
 
 export type BodyResult = { ok: true; body: Record<string, unknown> } | { ok: false; response: Response };
 
-export async function readBoundedJson(request: Request): Promise<BodyResult> {
-  const raw = await request.text();
-  if (raw.length > MAX_BODY_BYTES) {
-    return { ok: false, response: Response.json({ error: `请求体过大（上限 ${MAX_BODY_BYTES} 字节）。` }, { status: 413 }) };
+export async function readBoundedJson(request: Request, maxBytes = MAX_BODY_BYTES): Promise<BodyResult> {
+  const declaredLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    return { ok: false, response: Response.json({ error: `请求体过大（上限 ${maxBytes} 字节）。` }, { status: 413 }) };
   }
-  if (!raw) return { ok: true, body: {} };
+  if (!request.body) return { ok: true, body: {} };
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    totalBytes += value.byteLength;
+    if (totalBytes > maxBytes) {
+      await reader.cancel();
+      return { ok: false, response: Response.json({ error: `请求体过大（上限 ${maxBytes} 字节）。` }, { status: 413 }) };
+    }
+    chunks.push(value);
+  }
+
+  if (totalBytes === 0) return { ok: true, body: {} };
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  let raw: string;
+  try {
+    raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return { ok: false, response: Response.json({ error: "请求体必须是合法 UTF-8。" }, { status: 400 }) };
+  }
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {

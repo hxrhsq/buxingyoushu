@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { pickCity, SUPPORTED_CITIES, type FlyAiPoiCategory } from "@/lib/discovery";
+import { pickCity, unsupportedCityMessage, type FlyAiPoiCategory } from "@/lib/discovery";
 import { ARRIVAL_MODE } from "@/lib/agent";
 import { auditNumericClaims, parseJsonObject, toNarration } from "@/lib/agent-reply";
 import type {
@@ -181,6 +181,8 @@ export interface JourneyIntent {
    * 重新核验的那条路线，跟用户界面上看到的不是同一条。
    */
   categories: FlyAiPoiCategory[];
+  /** 用户自定义起点关键词；回传后命中同一份自定义起点核验缓存 */
+  startKeyword?: string;
   /**
    * 双人模式：由端点用角色凭据换出来的作用域。带着它时，智能体读的是这条协商
    * 双方确认的正式版本，不再按 city/categories 去取那条单人路线。
@@ -303,12 +305,10 @@ async function resolveJourney(intent: JourneyIntent): Promise<ResolvedJourney> {
 
   const city = pickCity(intent.cityName);
   if (!city) {
-    throw new AgentRefused(
-      `目前只支持${SUPPORTED_CITIES.join("、")}，收到的 cityName 是「${String(intent.cityName ?? "空").slice(0, 20)}」。`,
-    );
+    throw new AgentRefused(unsupportedCityMessage(intent.cityName));
   }
 
-  const report = await verifyRoute(city, intent.categories);
+  const report = await verifyRoute(city, intent.categories, intent.startKeyword);
   if (!report.ok || !report.itinerary) {
     throw new AgentRefused(
       report.error ??
@@ -1005,16 +1005,46 @@ function message(caught: unknown): string {
   return caught instanceof Error ? caught.message : String(caught);
 }
 
+type AgentProfileResult = Awaited<ReturnType<typeof fetchAgentProfile>>;
+const AGENT_PROFILE_CACHE_TTL_MS = 5 * 60 * 1000;
+const AGENT_PROFILE_ERROR_CACHE_TTL_MS = 30 * 1000;
+let agentProfileCache: { key: string; at: number; result: AgentProfileResult } | null = null;
+let agentProfileInflight: { key: string; task: Promise<AgentProfileResult> } | null = null;
+
+async function cachedAgentProfile(config: BailianConfig): Promise<{ result: AgentProfileResult; fromCache: boolean }> {
+  const key = `${config.baseUrl}|${config.agentId}`;
+  const now = Date.now();
+  if (agentProfileCache?.key === key) {
+    const ttl = agentProfileCache.result.ok ? AGENT_PROFILE_CACHE_TTL_MS : AGENT_PROFILE_ERROR_CACHE_TTL_MS;
+    if (now - agentProfileCache.at < ttl) return { result: agentProfileCache.result, fromCache: true };
+  }
+  if (agentProfileInflight?.key === key) {
+    return { result: await agentProfileInflight.task, fromCache: true };
+  }
+
+  const task = fetchAgentProfile(config);
+  agentProfileInflight = { key, task };
+  try {
+    const result = await task;
+    agentProfileCache = { key, at: Date.now(), result };
+    return { result, fromCache: false };
+  } finally {
+    if (agentProfileInflight?.task === task) agentProfileInflight = null;
+  }
+}
+
 export async function agentServerStatus(): Promise<AgentServerStatus> {
   const config = readBailianConfig();
   const counters = bailianCounters();
   let profile: AgentProfile | null = null;
   let profileError: string | null = null;
+  let profileFromCache = false;
 
   if (config) {
-    const fetched = await fetchAgentProfile(config);
-    profile = fetched.profile;
-    profileError = fetched.error;
+    const fetched = await cachedAgentProfile(config);
+    profile = fetched.result.profile;
+    profileError = fetched.result.error;
+    profileFromCache = fetched.fromCache;
   }
 
   return {
@@ -1028,6 +1058,8 @@ export async function agentServerStatus(): Promise<AgentServerStatus> {
     environmentIdMasked: config ? maskId(config.environmentId) : null,
     profile,
     profileError,
+    profileFromCache,
+    profileCacheTtlSeconds: AGENT_PROFILE_CACHE_TTL_MS / 1000,
     activeSessions: sessions.size,
     sessionTtlSeconds: SESSION_TTL_MS / 1000,
     turnTimeoutSeconds: EXPLORE_TIMEOUT_MS / 1000,

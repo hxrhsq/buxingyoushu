@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { DEFAULT_DISCOVER_CATEGORIES, sameCategories } from "../src/lib/discovery.ts";
+import { DEFAULT_DISCOVER_CATEGORIES, discoverBatchForCity, sameCategories } from "../src/lib/discovery.ts";
 import { DEFAULT_VERIFY_CATEGORIES } from "../src/lib/verification.ts";
 import {
   beginVerification, canApplyVerification, categoriesForReport, createVerificationScope, reportForCity,
+  shouldRenderVerifiedRoutePanel,
 } from "../src/lib/verification-view.ts";
 
 /** 仅核验浏览器状态的纯投影与作用域，不导入 hook/provider、不发网络请求。 */
@@ -40,11 +41,23 @@ check("切换城市不显示前城 override，也不接受内外城市不一致�
   assert.equal(reportForCity("上海", null, { cityName: "上海", report: previous, usedCategories: [] }), null);
   assert.equal(reportForCity("杭州", null, { cityName: "上海", report: previous, usedCategories: [] }), null);
 });
+check("重新发现候选也按城市投影，切城清理前不会闪出旧城市卡片", () => {
+  const batch = { cityName: "成都", results: [{ name: "旧候选" }] };
+  assert.equal(discoverBatchForCity("成都", batch), batch);
+  assert.equal(discoverBatchForCity("威海", batch), null);
+  assert.equal(discoverBatchForCity("威海", null), null);
+});
 check("同城的新失败报告仍是本轮真实报告，不偷偷恢复上一份可行路线", () => {
   const failedReport = { cityName: "杭州", categories: ["城市观光"], itinerary: null, ok: false };
   const snapshot = { cityName: "杭州", report: previous, usedCategories: ["自然风光"] };
   assert.equal(reportForCity("杭州", failedReport, snapshot), failedReport);
   assert.deepEqual(categoriesForReport(failedReport, ["文创街区"]), ["城市观光"]);
+});
+check("没有路线也必须显示失败报告或请求异常，空闲首屏不显示结果面板", () => {
+  assert.equal(shouldRenderVerifiedRoutePanel(false, { report: null, error: null }), false);
+  assert.equal(shouldRenderVerifiedRoutePanel(false, { report: { ok: false }, error: null }), true);
+  assert.equal(shouldRenderVerifiedRoutePanel(false, { report: null, error: "网络异常" }), true);
+  assert.equal(shouldRenderVerifiedRoutePanel(true, { report: null, error: null }), true);
 });
 check("新请求开始后，旧成功/失败/计数回包均失去写回资格", () => {
   const scope = createVerificationScope("杭州");
@@ -73,6 +86,13 @@ check("不同城市同一请求序号不能互相写回", () => {
   assert.equal(currentRequest.sequence, oldRequest.sequence);
   assert.equal(canApplyVerification(shanghai, oldRequest), false);
   assert.equal(canApplyVerification(shanghai, currentRequest), true);
+});
+check("主动切演示数据会使仍在途的真实发现请求失效", () => {
+  const scope = createVerificationScope("成都");
+  const realRequest = beginVerification(scope);
+  const mockRequest = beginVerification(scope);
+  assert.equal(canApplyVerification(scope, realRequest), false);
+  assert.equal(canApplyVerification(scope, mockRequest), true);
 });
 
 console.log(`${passed}/${passed} 通过（纯报告投影与请求作用域，零真实调用）`);

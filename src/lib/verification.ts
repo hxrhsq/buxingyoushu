@@ -184,8 +184,27 @@ export const CITY_CONFIGS: Record<string, CityConfig> = {
   },
 };
 
+export const PRESET_CITIES: readonly string[] = Object.keys(CITY_CONFIGS);
+
+export function isPresetCity(cityName: string): boolean {
+  return Object.prototype.hasOwnProperty.call(CITY_CONFIGS, cityName);
+}
+
+/**
+ * 取城市配置：
+ * - 已在 CITY_CONFIGS 预设的 17 城直接返回人工校验过的片区与默认起点；
+ * - 全国标准城市字典中的其余城市动态生成配置（startKeyword 为空，由核验管线按景点密度自动选集合点，或使用用户自定义起点）。
+ */
 export function cityConfigOf(cityName: string): CityConfig {
-  return CITY_CONFIGS[cityName] ?? CITY_CONFIGS[VERIFY_CITY];
+  const trimmed = cityName.trim();
+  if (!trimmed) return CITY_CONFIGS[VERIFY_CITY];
+  if (isPresetCity(trimmed)) return CITY_CONFIGS[trimmed];
+  return {
+    name: trimmed,
+    districtName: `${trimmed}核心漫游区`,
+    startKeyword: "",
+    districts: [],
+  };
 }
 export const BUDGET_MINUTES = 240;
 
@@ -212,9 +231,16 @@ export const DEVIATION_SUSPECT_METERS = 200;
 /** 两种坐标系假设至少要比这个差距更明显，才敢说判定成立。 */
 export const DATUM_DECISIVE_METERS = 100;
 
-/** 最少凑够几站才叫一条行程。 */
+/** 常规行程优先凑 3~4 站；当 3~4 站均超出适老步行红线时，允许降为 2 站紧凑慢游，绝不硬拉长途步行段。 */
 export const MIN_STOPS = 3;
+export const COMPACT_MIN_STOPS = 2;
 export const MAX_STOPS = 4;
+
+/** 适老纯步行默认单段红线：任意两站（含起点→首站）连续步行不超过 1500 米（约 20 分钟）。 */
+export const DEFAULT_MAX_SEGMENT_METERS = 1_500;
+
+/** 适老纯步行默认全程红线：整趟纯步行累计不超过 3500 米，防止中小城市把散落全城的景点硬串成「走崩」路线。 */
+export const DEFAULT_MAX_WALK_METERS = 3_500;
 
 /** 路径规划前按「从起点步行多久」先筛掉太远的，控制两两测量的调用量。 */
 export const SHORTLIST_SIZE = 6;

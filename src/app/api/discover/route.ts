@@ -4,9 +4,10 @@ import {
   MAX_CATEGORIES_PER_CALL,
   parseCategories,
   pickCity,
-  SUPPORTED_CITIES,
+  unsupportedCityMessage,
 } from "@/lib/discovery";
 import { discoverCity, discoverStatus } from "@/lib/server/discover";
+import { readBoundedJson } from "@/lib/server/plan-http";
 import { connection } from "next/server";
 
 interface DiscoverRequestBody {
@@ -24,21 +25,14 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const rawBody = await request.text();
-  let body: DiscoverRequestBody | null = null;
-  if (rawBody) {
-    try {
-      body = JSON.parse(rawBody) as DiscoverRequestBody;
-    } catch {
-      return Response.json({ error: "请求体不是合法 JSON。" }, { status: 400 });
-    }
-  }
+  const parsed = await readBoundedJson(request);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.body as DiscoverRequestBody;
 
   const cityName = pickCity(body?.cityName);
   if (!cityName) {
-    const received = String(body?.cityName ?? "空").slice(0, 40);
     return Response.json(
-      { error: `目前只支持${SUPPORTED_CITIES.join("、")}，收到的 cityName 是「${received}」。` },
+      { error: unsupportedCityMessage(body?.cityName) },
       { status: 400 },
     );
   }

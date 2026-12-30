@@ -3,14 +3,23 @@ import { amapWalkNavUrl } from "@/lib/geo";
 import { formatHangzhouDateTime } from "@/lib/hangzhou-time";
 import { computeReturnStraightLineMeters, computeRouteProgress } from "@/lib/route-progress";
 import { AgentPanel } from "@/components/AgentPanel";
+import { AuxiliaryLookupNotices } from "@/components/AuxiliaryLookupNotices";
 import { MidLegRestNode, StopRestSpotLine } from "@/components/RestSpotNote";
 import { StopPhoto } from "@/components/StopPhoto";
 import { StopToiletLine } from "@/components/ToiletNote";
 import { QrCodeLink } from "@/components/QrCodeLink";
 import { sameCategories, type FlyAiPoiCategory } from "@/lib/discovery";
+import { auxiliaryLookupStatusLabel } from "@/lib/verification-view";
 import type { VerifiedRoute, VerifyPhase } from "@/hooks/useVerifiedRoute";
 import type { AgentController } from "@/hooks/useAgent";
-import { MATCH_STATUS_LABELS, OPENING_STATUS_LABELS } from "@/lib/verification";
+import {
+  COMPACT_MIN_STOPS,
+  DEFAULT_MAX_SEGMENT_METERS,
+  DEFAULT_MAX_WALK_METERS,
+  MATCH_STATUS_LABELS,
+  MIN_STOPS,
+  OPENING_STATUS_LABELS,
+} from "@/lib/verification";
 import {
   billOf,
   DEFAULT_PACE_MULTIPLIER,
@@ -111,7 +120,14 @@ export function VerifiedRoutePanel({
   // 主界面只有一份「当前生效路线」：智能体调整过就显示调整后的，与左侧地图完全一致。
   const shownItinerary = activeItinerary ?? report?.itinerary ?? null;
   const official = jointRevision !== null && shownItinerary !== null;
-  const stale = report !== null && !sameCategories(report.categories, categories);
+  const requestedCategories = report?.requestedCategories ?? report?.categories ?? categories;
+  const stale = report !== null && !sameCategories(requestedCategories, categories);
+  const autoSupplemented = report !== null && !stale && !sameCategories(report.categories, categories);
+  const compactTwoStopMode =
+    !official &&
+    shownItinerary !== null &&
+    shownItinerary.stops.length === COMPACT_MIN_STOPS &&
+    shownItinerary.stops.length < MIN_STOPS;
   const badge = official
     ? { label: `双方确认 · v${jointRevision}`, className: "bg-brand-600/15 text-brand-700" }
     : loading ? PHASE_BADGE.loading
@@ -134,7 +150,19 @@ export function VerifiedRoutePanel({
           已改选「{categories.join(" + ")}」，下方仍是「{report.categories.join(" + ")}」的核验结果。
         </p>
       )}
+      {!official && autoSupplemented && report && (
+        <p className="mt-2 rounded-lg bg-paper p-2 text-[11px] leading-relaxed text-ink-700">
+          「{requestedCategories.join(" + ")}」未能独立组成紧凑慢游路线，已自动补查并按「{report.categories.join(" + ")}」生成。
+        </p>
+      )}
+      {compactTwoStopMode && !routeAdjusted && (
+        <p className="mt-2 rounded-lg bg-brand-50/70 p-2 text-[11px] leading-relaxed text-brand-700 ring-1 ring-brand-600/20">
+          已按适老纯步行红线（单段 ≤ {DEFAULT_MAX_SEGMENT_METERS} 米、全程纯步行 ≤ {DEFAULT_MAX_WALK_METERS} 米）精选 {COMPACT_MIN_STOPS} 站紧凑慢游，自动舍弃需长途步行的较远景点。
+        </p>
+      )}
       {!official && loading && <p className="mt-2 text-[11px] text-ink-500">正在核验新类别，下方仍是旧结果。</p>}
+
+      <AuxiliaryLookupNotices toilets={report?.toilets} restSpots={effectiveRestSpots} />
 
       {!official && route.error && (
         <div className="mt-3 rounded-xl border border-red-500/30 bg-red-500/5 p-3">
@@ -237,14 +265,17 @@ export function AuditDetails({ report }: { report: VerifyReport | null }) {
         <p className="mt-1 text-[10px] text-ink-500" data-testid="audit-rest-spots">
           沿途休息点：周边搜索新增 {report.restSpots.newCalls} 次
           {report.restSpots.fromCache ? "（含缓存）" : ""} · 候选池 {report.restSpots.found} 处 · 覆盖{" "}
-          {report.restSpots.byStop.length} 站周边 / {report.restSpots.byLeg.length} 段长路中途。
+          {report.restSpots.byStop.length} 站周边 / {report.restSpots.byLeg.length} 段长路中途 · 状态：
+          {auxiliaryLookupStatusLabel(report.restSpots.status)}。
+          {report.restSpots.errors?.length ? ` 异常：${report.restSpots.errors.join("；")}` : ""}
         </p>
       )}
       {report.toilets && (
         <p className="mt-1 text-[10px] text-ink-500" data-testid="audit-toilets">
           无障碍厕所：周边检索新增 {report.toilets.newCalls} 次
           {report.toilets.fromCache ? "（命中缓存）" : ""} · 候选 {report.toilets.found} 处 · 已匹配{" "}
-          {report.toilets.nearest.length} 处锚点。
+          {report.toilets.nearest.length} 处锚点 · 状态：{auxiliaryLookupStatusLabel(report.toilets.status)}。
+          {report.toilets.errors?.length ? ` 异常：${report.toilets.errors.join("；")}` : ""}
         </p>
       )}
       <CountLine report={report} />

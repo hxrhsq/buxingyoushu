@@ -1,5 +1,6 @@
-import { MAX_CATEGORIES_PER_CALL, parseCategories, pickCity, SUPPORTED_CITIES } from "@/lib/discovery";
+import { MAX_CATEGORIES_PER_CALL, parseCategories, pickCity, unsupportedCityMessage } from "@/lib/discovery";
 import { amapServerStatus, verifyRoute } from "@/lib/server/verify";
+import { readBoundedJson } from "@/lib/server/plan-http";
 import { DEFAULT_VERIFY_CATEGORIES } from "@/lib/verification";
 import { connection } from "next/server";
 
@@ -39,21 +40,14 @@ export async function GET() {
  * 一次调用会真实请求高德数十次，所以结果整体缓存，重复点击零成本。
  */
 export async function POST(request: Request) {
-  const rawBody = await request.text();
-  let body: VerifyRequestBody | null = null;
-  if (rawBody) {
-    try {
-      body = JSON.parse(rawBody) as VerifyRequestBody;
-    } catch {
-      return Response.json({ error: "请求体不是合法 JSON。" }, { status: 400 });
-    }
-  }
+  const parsed = await readBoundedJson(request);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.body as VerifyRequestBody;
 
   const cityName = pickCity(body?.cityName);
   if (!cityName) {
-    const received = String(body?.cityName ?? "空").slice(0, 40);
     return Response.json(
-      { error: `目前只支持${SUPPORTED_CITIES.join("、")}，收到的 cityName 是「${received}」。` },
+      { error: unsupportedCityMessage(body?.cityName) },
       { status: 400 },
     );
   }

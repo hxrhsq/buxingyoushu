@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CityPicker } from "@/components/CityPicker";
 import { DiscoverPanel } from "@/components/DiscoverPanel";
 import { ElderView } from "@/components/ElderView";
 import { MapPanel } from "@/components/MapPanel";
@@ -23,7 +24,14 @@ import type { MapFeature, MapRouteLine } from "@/components/map/types";
 import { executableOfficial, resolveNegotiationLayout } from "@/lib/negotiation/official-view";
 import { parseCategories } from "@/lib/discovery";
 import { computeRouteProgress } from "@/lib/route-progress";
-import { HOME_CITIES, cityConfigOf } from "@/lib/verification";
+import { shouldRenderVerifiedRoutePanel } from "@/lib/verification-view";
+import {
+  DEFAULT_MAX_SEGMENT_METERS,
+  DEFAULT_MAX_WALK_METERS,
+  HOME_CITIES,
+  cityConfigOf,
+  isPresetCity,
+} from "@/lib/verification";
 import { HotelCard } from "@/components/HotelCard";
 import {
   DEFAULT_PACE_MULTIPLIER,
@@ -69,6 +77,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
     effectiveReport,
     agentScope,
     jointBlocked,
+    verifiedRoute.usedStartKeyword,
   );
   // 双人协商挂在同一份已核验事实层上：不新建第二套数据，也不改单人链路
   // 地图跟着「当前生效行程」走：智能体调整过就用调整后的，否则用（可能已被双方确认版替换过的）核验结果；
@@ -83,9 +92,9 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
   const [stayMinutes, setStayMinutes] = useState<number>(DEFAULT_STAY_MINUTES);
   // 爸妈步速档位（1 / 1.3 / 1.5）：只在「调整」页改，纯本地换算 0 调用
   const [paceMultiplier, setPaceMultiplier] = useState<PaceMultiplier>(DEFAULT_PACE_MULTIPLIER);
-  /** 换起点：默认用城市注册表里的固定起点，用户显式输入后才按新关键词重新核验 */
+  /** 换起点：预设城默认用老城起点；全国自选城默认自动展开可选起点框（留空则按密度聚簇自动定集合点） */
   const [customStartKeyword, setCustomStartKeyword] = useState("");
-  const [showStartEditor, setShowStartEditor] = useState(false);
+  const [showStartEditor, setShowStartEditor] = useState(() => !isPresetCity(city));
   const [elderOpen, setElderOpen] = useState(false);
   const activeItinerary = jointBlocked ? null : (jointRoute ?? soloOverride ?? agent.activeItinerary);
   const activeRestSpots = jointBlocked
@@ -103,6 +112,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
     agentItinerary: agent.activeItinerary,
     planPage,
   });
+  const showVerifiedFeedback = shouldRenderVerifiedRoutePanel(hasRoute, verifiedRoute);
 
   /**
    * 出门前定的那条线，用在「核验刚成功」这一刻：拿事实层免费重解一次，
@@ -115,6 +125,8 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
   const [skippedStops, setSkippedStops] = useState<{ id: string; name: string }[]>([]);
   const [skippingStopId, setSkippingStopId] = useState<string | null>(null);
   const [skipNotice, setSkipNotice] = useState<string | null>(null);
+  /** 「一口气能走」的单段上限；默认启用适老红线 1500 米，用户在调整页显式点「不限」后才变为 null。 */
+  const [segmentLimitMeters, setSegmentLimitMeters] = useState<number | null>(DEFAULT_MAX_SEGMENT_METERS);
   const preflightFactsId = verifiedRoute.report?.ok ? verifiedRoute.report.facts?.factsId ?? null : null;
   const previousFactsIdRef = useRef<string | null>(null);
   // 只有「已经有一份事实集，又换了一份新的」才作废旧重解与地点条件；首次核验成功不能误清空
@@ -125,6 +137,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
       setPlaceConditions({});
       setSkippedStops([]);
       setSkipNotice(null);
+      setSegmentLimitMeters(DEFAULT_MAX_SEGMENT_METERS);
     }
     previousFactsIdRef.current = preflightFactsId;
   }, [preflightFactsId]);
@@ -132,8 +145,6 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
   // 已经按「这份事实集 + 这个分钟数」重解成功过的记号：「调整」页的面板刚解完会回写 preflightMinutes，
   // 没有这个记号这里会再发一次一模一样的请求。
   const resolvedKeyRef = useRef<string | null>(null);
-  /** 「一口气能走」的上限；null = 没设。评估器要靠它画第二条进度条，必须能触发重渲染。 */
-  const [segmentLimitMeters, setSegmentLimitMeters] = useState<number | null>(null);
   const togglePlaceCondition = (text: string, kind: "must" | "never") => {
     setPlaceConditions((previous) => {
       const next = { ...previous };
@@ -170,10 +181,17 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
     ? `你提到的${placeResolution.unmatched.join("、")}在这座城没找到或没通过核验，没有当成条件。`
     : null;
   useEffect(() => {
-    // 没回答、或答了「不确定」且未调步速时不重解：核验给出的就是标准步速不设上限的最优路线
+    // 没回答、或答了「不确定」且未调步速时不重解：核验给出的就是标准步速且已满足适老红线的最优路线
     if (!preflightFactsId) return;
-    if (typeof preflightMinutes !== "number" && !hasPlaceConditions && paceMultiplier === DEFAULT_PACE_MULTIPLIER) return;
-    const resolvedKey = `${preflightFactsId}|${preflightMinutes}|${stayMinutes}|${paceMultiplier}|${conditionKey}`;
+    if (
+      typeof preflightMinutes !== "number" &&
+      !hasPlaceConditions &&
+      paceMultiplier === DEFAULT_PACE_MULTIPLIER &&
+      segmentLimitMeters === DEFAULT_MAX_SEGMENT_METERS
+    ) {
+      return;
+    }
+    const resolvedKey = `${preflightFactsId}|${preflightMinutes}|${stayMinutes}|${paceMultiplier}|${segmentLimitMeters}|${conditionKey}`;
     if (resolvedKeyRef.current === resolvedKey) return;
     let cancelled = false;
     void (async () => {
@@ -186,7 +204,8 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
             maxTotalMinutes: typeof preflightMinutes === "number" ? preflightMinutes : null,
             stayMinutes,
             paceMultiplier,
-            ...(segmentLimitMeters !== null ? { maxSegmentMeters: segmentLimitMeters } : {}),
+            maxSegmentMeters: segmentLimitMeters,
+            maxWalkMeters: segmentLimitMeters !== null ? DEFAULT_MAX_WALK_METERS : null,
             mustVisit: effectiveMustVisit,
             neverAccept: effectiveNeverAccept,
           }),
@@ -244,14 +263,15 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
           maxTotalMinutes: typeof preflightMinutes === "number" ? preflightMinutes : null,
           stayMinutes,
           paceMultiplier,
-          ...(segmentLimitMeters !== null ? { maxSegmentMeters: segmentLimitMeters } : {}),
+          maxSegmentMeters: segmentLimitMeters,
+          maxWalkMeters: segmentLimitMeters !== null ? DEFAULT_MAX_WALK_METERS : null,
           mustVisit: nextMust,
           neverAccept: nextNever,
         }),
       });
       const body = await response.json();
       if (response.ok && body?.ok === true && body.itinerary) {
-        resolvedKeyRef.current = `${preflightFactsId}|${preflightMinutes}|${stayMinutes}|${paceMultiplier}|${nextConditionKey}`;
+        resolvedKeyRef.current = `${preflightFactsId}|${preflightMinutes}|${stayMinutes}|${paceMultiplier}|${segmentLimitMeters}|${nextConditionKey}`;
         setSkippedStops(nextSkipped);
         setSoloOverride(body.itinerary);
         setSoloRestSpots(body.restSpots ?? null);
@@ -323,7 +343,10 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
   return (
     <div className="flex min-h-dvh flex-col">
       <SiteHeader
-        context={journey.context}
+        context={{
+          ...journey.context,
+          district: verifiedRoute.report?.districtName || journey.context.district,
+        }}
         plan={
           activeItinerary
             ? {
@@ -413,22 +436,41 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
                   </button>
                 ))}
               </div>
-              <p className="mt-2 text-[11px] text-ink-500">
-                默认从「{cityConfigOf(city).start?.name ?? cityConfigOf(city).startKeyword}」出发（老城中心，景点都在旁边）。
-                <button
-                  type="button"
-                  onClick={() => setShowStartEditor((value) => !value)}
-                  className="ml-1 text-brand-700 underline underline-offset-2"
-                >
-                  换起点
-                </button>
-              </p>
+              <CityPicker city={city} onSelectCity={onCityChange} />
+              {isPresetCity(city) ? (
+                <p className="mt-2.5 text-[11px] text-ink-500">
+                  默认从「{cityConfigOf(city).start?.name ?? cityConfigOf(city).startKeyword}」出发（老城中心，景点都在旁边）。
+                  <button
+                    type="button"
+                    onClick={() => setShowStartEditor((value) => !value)}
+                    className="ml-1 text-brand-700 underline underline-offset-2"
+                  >
+                    换起点
+                  </button>
+                </p>
+              ) : (
+                <p className="mx-auto mt-2.5 max-w-md text-[11px] leading-relaxed text-ink-500">
+                  实时探索「{city}」：留空起点时将自动定位景点最密集片区作为集合点，也可直接填您住的酒店或地铁站。
+                  <button
+                    type="button"
+                    onClick={() => setShowStartEditor((value) => !value)}
+                    className="ml-1 text-brand-700 underline underline-offset-2"
+                  >
+                    {showStartEditor ? "收起起点" : "自定义起点"}
+                  </button>
+                </p>
+              )}
               {showStartEditor && (
                 <div className="mx-auto mt-2 flex max-w-xs items-center gap-2">
                   <input
                     value={customStartKeyword}
+                    maxLength={20}
                     onChange={(event) => setCustomStartKeyword(event.target.value)}
-                    placeholder="输入新的起点关键词"
+                    placeholder={
+                      isPresetCity(city)
+                        ? "输入新的起点（酒店 / 地铁站，最多 20 字）"
+                        : "可选：输入酒店 / 地铁站（留空自动选最密片区）"
+                    }
                     aria-label="新的起点关键词"
                     className="w-full rounded-lg border border-line bg-paper px-2.5 py-1.5 text-xs text-ink-700 outline-none focus:border-brand-700"
                   />
@@ -505,7 +547,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
             ) : null}
 
             {/* ── 行程页：看路线 ───────────────────────────────── */}
-            {hasRoute && planPage === "route" && !jointBlocked && (
+            {showVerifiedFeedback && planPage === "route" && !jointBlocked && (
               <>
                 {placeNote && (
                   <p className="rounded-xl bg-amber-500/5 px-3 py-2 text-[11px] leading-relaxed text-ink-700 ring-1 ring-amber-500/25">
@@ -576,13 +618,14 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
                     selectedMinutes={preflightMinutes}
                     selectedStay={stayMinutes}
                     selectedPace={paceMultiplier}
+                    selectedSegment={segmentLimitMeters}
                     mustVisit={effectiveMustVisit}
                     neverAccept={effectiveNeverAccept}
                     onResolved={(itinerary, applied, resolvedRestSpots) => {
                       setSoloOverride(itinerary);
                       if (resolvedRestSpots !== undefined) setSoloRestSpots(resolvedRestSpots);
                       setPreflightNote(null);
-                      resolvedKeyRef.current = `${preflightFactsId}|${applied.maxWalkMinutes}|${applied.stayMinutes}|${applied.paceMultiplier}|${conditionKey}`;
+                      resolvedKeyRef.current = `${preflightFactsId}|${applied.maxWalkMinutes}|${applied.stayMinutes}|${applied.paceMultiplier}|${applied.maxSegmentMeters}|${conditionKey}`;
                       setPreflightMinutes(applied.maxWalkMinutes);
                       setStayMinutes(applied.stayMinutes);
                       setPaceMultiplier(applied.paceMultiplier);

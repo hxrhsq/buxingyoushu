@@ -2,6 +2,10 @@
 # 旧 ECS 不动；等本机三件验收通过后再把 DNS 切过来。
 travel.peiqirui.com {
   encode gzip
+  # 与应用 readBoundedJson 的 8192 字节上限一致，先在反代层挡掉超大请求。
+  request_body {
+    max_size 8192
+  }
 
   # 所有请求原样转发到本机 Next.js standalone（含 /_AMapService 高德安全代理）。
   # Next 内部已把 /_AMapService/* 改写到 /amap-proxy/*，Caddy 不需要也不能再改路径。

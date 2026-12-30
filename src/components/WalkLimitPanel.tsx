@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useState } from "react";
 import type { RestSpotLookup, VerifiedItinerary } from "@/lib/types";
+import { DEFAULT_MAX_SEGMENT_METERS, DEFAULT_MAX_WALK_METERS } from "@/lib/verification";
 import {
   DEFAULT_PACE_MULTIPLIER,
   DEFAULT_STAY_MINUTES,
@@ -62,15 +63,16 @@ interface ResolveFail {
   suggestion: { maxWalkMinutes: number; maxWalkMeters: number; stopCount: number; totalWalkMeters: number; totalWalkMinutes: number } | null;
   cost?: { newAmapCalls: number };
 }
-/** 单段档位：按「当前最长一段」的一半 / 四分之三给，另加「不限」。只在 showSegmentLimit 打开时才会出现。 */
+/** 单段档位：固定锚定「适老红线（≤ 1500 米）」，辅以更轻松档位与显式放宽「不限」。 */
 function segmentPresetsFor(currentLongest: number): Preset[] {
-  const half = Math.max(200, Math.round((currentLongest * 0.5) / 50) * 50);
-  const threeQuarters = Math.max(200, Math.round((currentLongest * 0.75) / 50) * 50);
-  const presets: Preset[] = [{ label: "一小段", sub: `≤ ${half} 米`, meters: half }];
-  if (threeQuarters > half) {
-    presets.push({ label: "一段", sub: `≤ ${threeQuarters} 米`, meters: threeQuarters });
+  const tighter = currentLongest > 900
+    ? 900
+    : Math.max(300, Math.round((currentLongest * 0.6) / 50) * 50);
+  const presets: Preset[] = [{ label: "轻松慢走", sub: `≤ ${tighter} 米`, meters: tighter }];
+  if (DEFAULT_MAX_SEGMENT_METERS > tighter) {
+    presets.push({ label: "适老红线", sub: `≤ ${DEFAULT_MAX_SEGMENT_METERS} 米`, meters: DEFAULT_MAX_SEGMENT_METERS });
   }
-  presets.push({ label: "不限", sub: "只要能走就行", meters: null });
+  presets.push({ label: "不限", sub: "放宽单段限制", meters: null });
   return presets;
 }
 export function WalkLimitPanel({
@@ -81,6 +83,7 @@ export function WalkLimitPanel({
   selectedMinutes,
   selectedStay = DEFAULT_STAY_MINUTES,
   selectedPace = DEFAULT_PACE_MULTIPLIER,
+  selectedSegment = DEFAULT_MAX_SEGMENT_METERS,
   showSegmentLimit = false,
   mustVisit = [],
   neverAccept = [],
@@ -101,6 +104,8 @@ export function WalkLimitPanel({
   selectedStay?: number;
   /** 爸妈步速档位（1 = 高德原预计，1.3 = 偏慢，1.5 = 慢行），本地重算 0 调用 */
   selectedPace?: PaceMultiplier;
+  /** 当前生效的单段步行上限（默认适老红线 1500 米；null 表示用户显式选了不限） */
+  selectedSegment?: number | null;
   /**
    * 「一口气最多走多远」这一条目前不对用户露出（产品决定只保留一条）。
    * 求解器与接口仍支持单段上限，把它设为 true 就能原样恢复。
@@ -123,7 +128,7 @@ export function WalkLimitPanel({
   const [active, setActive] = useState<number | null | undefined>(selectedMinutes);
   const [activeStay, setActiveStay] = useState<number>(selectedStay);
   const [activePace, setActivePace] = useState<PaceMultiplier>(selectedPace);
-  const [activeSegment, setActiveSegment] = useState<number | null | undefined>(undefined);
+  const [activeSegment, setActiveSegment] = useState<number | null | undefined>(selectedSegment);
   const [result, setResult] = useState<ResolveOk | null>(null);
   const [failure, setFailure] = useState<ResolveFail | null>(null);
   const [busy, setBusy] = useState(false);
@@ -143,6 +148,7 @@ export function WalkLimitPanel({
         setError("还没有可复用的事实集，请先生成一次路线。");
         return;
       }
+      const effectiveSegment = segmentMeters !== undefined ? segmentMeters : activeSegment;
       setBusy(true);
       setError(null);
       setFailure(null);
@@ -159,7 +165,12 @@ export function WalkLimitPanel({
             maxTotalMinutes: minutes ?? null,
             stayMinutes: stay,
             paceMultiplier: pace,
-            ...(segmentMeters !== undefined ? { maxSegmentMeters: segmentMeters } : {}),
+            ...(effectiveSegment !== undefined
+              ? {
+                  maxSegmentMeters: effectiveSegment,
+                  maxWalkMeters: effectiveSegment !== null ? DEFAULT_MAX_WALK_METERS : null,
+                }
+              : {}),
             mustVisit,
             neverAccept,
           }),
@@ -179,8 +190,7 @@ export function WalkLimitPanel({
             {
               maxWalkMinutes: minutes,
               stayMinutes: stay,
-              // 单段档位在调用处显式传入；未传时表示「不改单段」，回填 null 让上层知道当前没设这条限制
-              maxSegmentMeters: segmentMeters !== undefined ? segmentMeters : null,
+              maxSegmentMeters: effectiveSegment ?? null,
               paceMultiplier: pace,
             },
             okBody.restSpots ?? null,
@@ -195,7 +205,7 @@ export function WalkLimitPanel({
         setBusy(false);
       }
     },
-    [activePace, factsId, mustVisit, neverAccept, onResolved],
+    [activePace, activeSegment, factsId, mustVisit, neverAccept, onResolved],
   );
   return (
     <section className="rounded-2xl border border-line bg-card p-3.5 shadow-card" aria-label="爸妈能走多久">

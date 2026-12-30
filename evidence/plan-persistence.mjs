@@ -77,10 +77,16 @@ async function runPhase(phase) {
       expectedRevision: 1, attemptId: "w-b", confirmCost: false,
     });
     const head = store.planSnapshot(planId, "A");
-    await store.runPlanMutation(planId, { kind: "confirm", role: "B", revision: head.headRevision, contentHash: head.head.contentHash });
-    const confirmed = await store.runPlanMutation(planId, {
-      kind: "confirm", role: "A", revision: head.headRevision, contentHash: head.head.contentHash,
-    });
+    // 并发触发 B 与 A 确认同一版本（同时覆盖 withPlanLock 可重入与直接调用 runPlanMutation），验证草稿模式不会丢失先完成方的确认
+    const [confirmedB, confirmed] = await Promise.all([
+      store.withPlanLock(planId, () =>
+        store.runPlanMutation(planId, { kind: "confirm", role: "B", revision: head.headRevision, contentHash: head.head.contentHash }),
+      ),
+      store.runPlanMutation(planId, {
+        kind: "confirm", role: "A", revision: head.headRevision, contentHash: head.head.contentHash,
+      }),
+    ]);
+    const afterConfirm = store.planSnapshot(planId, "A");
     fs.writeFileSync(HANDOFF, JSON.stringify({
       planId,
       tokens: created.tokens,
@@ -90,7 +96,36 @@ async function runPhase(phase) {
       cap,
       confirmedCode: confirmed.code,
     }), "utf8");
-    say("写入阶段：双方确认同一版本", confirmed.code === "ok", { code: confirmed.code });
+    say(
+      "写入阶段：并发确认同一版本不互相覆盖且正式生效",
+      confirmedB.code === "ok" && confirmed.code === "ok" && afterConfirm?.officialRevision === head.headRevision,
+      { codeB: confirmedB.code, codeA: confirmed.code, officialRevision: afterConfirm?.officialRevision },
+    );
+  }
+
+  if (phase === "write-failure") {
+    const handoff = JSON.parse(fs.readFileSync(HANDOFF, "utf8"));
+    const beforeRaw = fs.readFileSync(SNAPSHOT, "utf8");
+    const before = store.planSnapshot(handoff.planId, "A");
+    const blockedTarget = path.join(TMP, "snapshot-target-is-a-directory");
+    fs.mkdirSync(blockedTarget, { recursive: true });
+    process.env.PLAN_SNAPSHOT_FILE = blockedTarget;
+    try {
+      const result = await store.runPlanMutation(handoff.planId, { kind: "revoke", role: "A" });
+      const asA = store.identifyRole(handoff.planId, handoff.tokens.A);
+      const after = store.planSnapshot(handoff.planId, "A");
+      say("快照写失败返回 persist-failed", result.code === "persist-failed", result.code);
+      say("失败文案明确本次没有提交", /没有提交|保持原版本/.test(result.message), result.message);
+      say("撤销失败后角色链接没有提前失效", asA.role === "A", asA);
+      say("撤销失败后内存仍保持原撤销状态与正式版本",
+        after?.revoked === false && after?.officialRevision === before?.officialRevision,
+        { before: before?.officialRevision, after: after?.officialRevision, revoked: after?.revoked });
+      say("撤销失败后正式执行入口仍读原版本",
+        store.planExecutionJourney(handoff.planId)?.officialRevision === before?.officialRevision);
+      say("失败快照没有改动磁盘原文件", fs.readFileSync(SNAPSHOT, "utf8") === beforeRaw);
+    } finally {
+      process.env.PLAN_SNAPSHOT_FILE = SNAPSHOT;
+    }
   }
 
   if (phase === "read") {
@@ -195,7 +230,7 @@ async function runPhase(phase) {
 /* ── 主进程：按顺序起子进程并汇总 ───────────────────────────────── */
 
 async function orchestrate() {
-  const phases = ["write", "read", "poll-expiry", "stale-write", "stale-read", "corrupt", "corrupt-read"];
+  const phases = ["write", "write-failure", "read", "poll-expiry", "stale-write", "stale-read", "corrupt", "corrupt-read"];
   for (const phase of phases) {
     const child = spawnSync(
       process.execPath,

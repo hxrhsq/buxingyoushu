@@ -4,6 +4,7 @@ import type { AgentController } from "@/hooks/useAgent";
 import type { VerifiedRoute } from "@/hooks/useVerifiedRoute";
 import { sameCategories, type FlyAiPoiCategory } from "@/lib/discovery";
 import type { VerifiedItinerary } from "@/lib/types";
+import { cityConfigOf } from "@/lib/verification";
 import { PreflightQuestion } from "@/components/PreflightQuestion";
 
 /**
@@ -55,6 +56,17 @@ export function PlanActionBar({
   const currentIndex = stops.findIndex((stop) => stop.flyaiId === agent.selectedStopId);
   const current = currentIndex >= 0 ? stops[currentIndex] : null;
   const arrivedInRouteCount = stops.filter((stop) => agent.arrivedStopIds.includes(stop.flyaiId)).length;
+  const cityConf = cityConfigOf(cityName);
+  const hasPresetStart = Boolean(cityConf.start || cityConf.startKeyword);
+  const startLabel = startKeyword
+    ? `集合点「${startKeyword}」`
+    : hasPresetStart
+      ? "集合点默认"
+      : "集合点自动选最密片区";
+  const requestedCategories = route.report?.requestedCategories ?? itineraryCategories;
+  const selectionChanged = !sameCategories(requestedCategories, categories);
+  const autoSupplemented = !selectionChanged && !sameCategories(itineraryCategories, categories);
+  const supplementedCategories = itineraryCategories.filter((category) => !categories.includes(category));
 
   if (!hasRoute) {
     return (
@@ -70,7 +82,7 @@ export function PlanActionBar({
         )}
         <div className="mb-2 rounded-lg border border-line bg-paper px-2.5 py-2 text-[11px] leading-relaxed text-ink-500">
           已理解：{cityName} · {preflightMinutes === undefined ? "时间待选" : preflightMinutes === null ? "时间不限" : `${preflightMinutes} 分钟（含逛和休息）`}
-          {" · "}集合点{startKeyword || "默认"} · 每站 {stayMinutes} 分钟
+          {" · "}{startLabel} · 每站 {stayMinutes} 分钟
           {Object.entries(placeConditions ?? {}).map(([text, kind]) => ` · ${kind === "must" ? "必去" : "不去"}${text}`).join("")}
         </div>
         <button
@@ -90,9 +102,12 @@ export function PlanActionBar({
 
   return (
     <Bar>
-      {!sameCategories(itineraryCategories, categories) && <p className="mb-2 rounded-lg bg-paper px-2 py-1.5 text-[11px] leading-relaxed text-ink-500">
+      {selectionChanged && <p className="mb-2 rounded-lg bg-paper px-2 py-1.5 text-[11px] leading-relaxed text-ink-500">
         当前路线来自「{itineraryCategories.join(" + ")}」；已改选「{categories.join(" + ")}」。
         {jointLocked ? "改选不会修改双方确认版本。" : "新类别尚未生成，当前仍使用原路线。"}
+      </p>}
+      {autoSupplemented && <p className="mb-2 rounded-lg bg-paper px-2 py-1.5 text-[11px] leading-relaxed text-ink-500">
+        已自动补查「{supplementedCategories.join(" + ")}」，当前路线实际使用「{itineraryCategories.join(" + ")}」。
       </p>}
       {/* 「我到了」已内嵌到每一站的卡片里；这里只留一行状态，不再放整条横幅。
           点哪一站就是哪一站的讲解，不需要先在这里选站。 */}

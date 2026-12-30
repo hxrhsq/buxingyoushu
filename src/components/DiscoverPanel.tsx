@@ -50,8 +50,8 @@ export function DiscoverPanel({
         <div>
           <h2 className="text-sm font-semibold text-ink-900">重新发现 · 飞猪真实 POI</h2>
           <p className="mt-1 text-xs leading-relaxed text-ink-500">
-            为下一次生成选择 {cityName} 的飞猪候选类别。默认从文创街区开始；自然风光可能包含远郊地点，
-            不一定能组成四小时步行路线。卡片坐标仍须高德核实。
+            为下一次生成选择 {cityName} 的飞猪候选类别。默认从文创街区开始；没有可用候选时会自动补查公园、博物馆等慢游类别。
+            自然风光可能包含远郊地点，不一定能组成四小时步行路线。卡片坐标仍须高德核实。
           </p>
         </div>
         <span

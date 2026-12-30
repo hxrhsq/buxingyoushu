@@ -15,6 +15,8 @@ export interface AgentRequest {
   interests: string[];
   /** 当前这份已核实行程是用哪些类别核出来的，服务端要用同一套才能读到同一条路线 */
   categories: FlyAiPoiCategory[];
+  /** 用户显式填写的起点关键词；带上它才能命中同一份自定义起点核验缓存 */
+  startKeyword?: string | null;
   /** 上一次响应带回来的服务端票据；带上它才能续用同一条百炼会话 */
   token: string | null;
   /** 双人模式：读的是这条协商双方确认的正式版本，凭据走请求头，不放这里 */
