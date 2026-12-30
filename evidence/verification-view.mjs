@@ -3,6 +3,7 @@ import { DEFAULT_DISCOVER_CATEGORIES, sameCategories } from "../src/lib/discover
 import { DEFAULT_VERIFY_CATEGORIES } from "../src/lib/verification.ts";
 import {
   beginVerification, canApplyVerification, categoriesForReport, createVerificationScope, reportForCity,
+  shouldRenderVerifiedRoutePanel,
 } from "../src/lib/verification-view.ts";
 
 /** 仅核验浏览器状态的纯投影与作用域，不导入 hook/provider、不发网络请求。 */
@@ -45,6 +46,12 @@ check("同城的新失败报告仍是本轮真实报告，不偷偷恢复上一�
   const snapshot = { cityName: "杭州", report: previous, usedCategories: ["自然风光"] };
   assert.equal(reportForCity("杭州", failedReport, snapshot), failedReport);
   assert.deepEqual(categoriesForReport(failedReport, ["文创街区"]), ["城市观光"]);
+});
+check("没有路线也必须显示失败报告或请求异常，空闲首屏不显示结果面板", () => {
+  assert.equal(shouldRenderVerifiedRoutePanel(false, { report: null, error: null }), false);
+  assert.equal(shouldRenderVerifiedRoutePanel(false, { report: { ok: false }, error: null }), true);
+  assert.equal(shouldRenderVerifiedRoutePanel(false, { report: null, error: "网络异常" }), true);
+  assert.equal(shouldRenderVerifiedRoutePanel(true, { report: null, error: null }), true);
 });
 check("新请求开始后，旧成功/失败/计数回包均失去写回资格", () => {
   const scope = createVerificationScope("杭州");

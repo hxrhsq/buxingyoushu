@@ -20,6 +20,14 @@ export function categoriesForReport(report: VerifyReport | null, requestedCatego
   return report ? parseCategories(report.categories) : requestedCategories;
 }
 
+/** 没有可行路线时，失败报告和请求异常仍然必须进入可见面板。 */
+export function shouldRenderVerifiedRoutePanel(
+  hasRoute: boolean,
+  feedback: { report: VerifyReport | null; error: string | null },
+): boolean {
+  return hasRoute || feedback.report !== null || feedback.error !== null;
+}
+
 export interface VerificationScope {
   cityName: string;
   sequence: number;
