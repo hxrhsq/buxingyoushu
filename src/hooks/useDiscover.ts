@@ -4,8 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { createFlyAiClient } from "@/lib/adapters";
 import {
   DEFAULT_DISCOVER_CATEGORIES,
+  DISCOVER_CHOICE_CATEGORIES,
   DISCOVER_ENDPOINT,
-  FLYAI_POI_CATEGORIES,
   MAX_CATEGORIES_PER_CALL,
   parseCategories,
   type FlyAiPoiCategory,
@@ -97,7 +97,7 @@ export function useDiscover(cityName: string) {
   }, [cityName, selected]);
 
   return {
-    categories: FLYAI_POI_CATEGORIES,
+    categories: DISCOVER_CHOICE_CATEGORIES,
     maxCategories: MAX_CATEGORIES_PER_CALL,
     selected,
     toggleCategory,

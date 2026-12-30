@@ -10,9 +10,22 @@ export const DISCOVER_ENDPOINT = "/api/discover";
  * 服务端只接受这个白名单里的值，请求体里的其它字符串一律丢弃，
  * 因此类别参数不会被拼进 shell 命令。
  */
-export const FLYAI_POI_CATEGORIES = ["自然风光", "文创街区", "城市观光"] as const;
+export const FLYAI_POI_CATEGORIES = [
+  "自然风光",
+  "文创街区",
+  "城市观光",
+  "公园乐园",
+  "博物馆",
+  "园林花园",
+  "宗教场所",
+  "地标建筑",
+  "历史古迹",
+] as const;
 
 export type FlyAiPoiCategory = (typeof FLYAI_POI_CATEGORIES)[number];
+
+/** 前端默认选择层不变；新增六类只用于服务端失败兜底，避免九类平铺增加噪音。 */
+export const DISCOVER_CHOICE_CATEGORIES: readonly FlyAiPoiCategory[] = ["自然风光", "文创街区", "城市观光"];
 
 /** 默认只查一个类别：每多选一个类别，服务端就多一次真实 CLI 调用。 */
 export const DEFAULT_DISCOVER_CATEGORIES: FlyAiPoiCategory[] = ["文创街区"];
@@ -91,22 +104,33 @@ export function sameCategories(left: readonly string[], right: readonly string[]
   return a.size === b.size && [...a].every((category) => b.has(category));
 }
 
-/** 自动补查只在当前类别无法形成路线时触发，不把每次生成固定放大成三次飞猪调用。 */
-export const DISCOVERY_FALLBACK_ORDER: readonly FlyAiPoiCategory[] = ["文创街区", "城市观光", "自然风光"];
+/** 只有当前类别没有任何可用候选才补查；已有候选但路线不成立时如实报告，不无限扩类。 */
+export const DISCOVERY_FALLBACK_ORDER: readonly FlyAiPoiCategory[] = [
+  "公园乐园",
+  "博物馆",
+  "园林花园",
+  "宗教场所",
+  "地标建筑",
+  "历史古迹",
+  "城市观光",
+  "自然风光",
+  "文创街区",
+];
 
 export function nextDiscoveryFallbackCategory(requested: readonly string[]): FlyAiPoiCategory | null {
   const used = new Set(requested);
   return DISCOVERY_FALLBACK_ORDER.find((category) => !used.has(category)) ?? null;
 }
 
-/** 数据不足才补查；外部服务故障不继续增加调用。 */
+/** 数据为空才补查；已有候选后的核验失败、外部服务故障都不继续增加调用。 */
 export function shouldSupplementDiscovery(report: VerifyReport): boolean {
-  if (report.ok) return false;
-  if (report.amap.failedCalls > 0 && report.routableCount === 0) return false;
-  if (report.insufficiency) return true;
-  if (report.amap.log.length > 0 || !report.flyaiProofs.length) return false;
+  if (report.ok || report.amap.log.length > 0 || !report.flyaiProofs.length) return false;
   const flyaiCompleted = report.flyaiProofs.every((proof) => proof.exitCode === 0 && proof.stdoutBytes > 0);
   if (!flyaiCompleted) return false;
   if (report.error?.includes("飞猪返回非成功状态") || report.error?.includes("输出不是合法 JSON")) return false;
   return true;
+}
+
+export function emptyDiscoveryMessage(cityName: string, attempted: readonly string[]): string {
+  return `暂时没有查到${cityName}适合慢游的可用景点。已尝试${attempted.join("、")}，可以稍后重试或先选择附近城市。`;
 }

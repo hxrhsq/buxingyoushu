@@ -62,7 +62,7 @@ import {
   type VerifiedChain,
 } from "@/lib/verified-chain";
 import type { FlyAiPoiCategory } from "@/lib/discovery";
-import { nextDiscoveryFallbackCategory, shouldSupplementDiscovery } from "@/lib/discovery";
+import { emptyDiscoveryMessage, nextDiscoveryFallbackCategory, shouldSupplementDiscovery } from "@/lib/discovery";
 
 if (typeof window !== "undefined") {
   throw new Error("lib/server/verify 只能在 Next.js 服务端加载。");
@@ -158,7 +158,11 @@ async function runPipeline(
     const attempt = await runPipelineOnce(cityName, activeCategories, startKeyword, explicitStart);
     const report: VerifyReport = { ...attempt, requestedCategories: [...categories] };
     const next = nextDiscoveryFallbackCategory(activeCategories);
-    if (!next || !shouldSupplementDiscovery(report)) {
+    const canSupplement = shouldSupplementDiscovery(report);
+    if (!next || !canSupplement) {
+      if (!next && canSupplement) {
+        return { ...report, error: emptyDiscoveryMessage(cityName, activeCategories), insufficiency: null };
+      }
       if (!supplemented || report.ok) return report;
       const note = `本次自动补查涉及类别：${activeCategories.join("、")}。`;
       return {

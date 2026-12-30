@@ -16,6 +16,9 @@ import {
   pickAutoStartFromAroundPois,
 } from "../src/lib/city-auto-start.ts";
 import {
+  DISCOVER_CHOICE_CATEGORIES,
+  emptyDiscoveryMessage,
+  FLYAI_POI_CATEGORIES,
   nextDiscoveryFallbackCategory,
   pickCity,
   shouldSupplementDiscovery,
@@ -175,14 +178,26 @@ check("pickAutoStartFromAroundPois 优先选地铁/公园集合点并保持 >=60
   assert.equal(fb4.excludedStopId, cluster4.anchor.id);
 });
 
-check("自动补查按步行适配度选择未查类别，全部查完后停止", () => {
-  assert.equal(nextDiscoveryFallbackCategory(["文创街区"]), "城市观光");
-  assert.equal(nextDiscoveryFallbackCategory(["自然风光"]), "文创街区");
-  assert.equal(nextDiscoveryFallbackCategory(["文创街区", "城市观光"]), "自然风光");
-  assert.equal(nextDiscoveryFallbackCategory(["文创街区", "城市观光", "自然风光"]), null);
+check("九类白名单分层：界面仍三类，六个慢游兜底层不含高刺激类别", () => {
+  assert.equal(FLYAI_POI_CATEGORIES.length, 9);
+  assert.deepEqual(DISCOVER_CHOICE_CATEGORIES, ["自然风光", "文创街区", "城市观光"]);
+  for (const category of ["公园乐园", "博物馆", "园林花园", "宗教场所", "地标建筑", "历史古迹"]) {
+    assert.ok(FLYAI_POI_CATEGORIES.includes(category));
+    assert.ok(!DISCOVER_CHOICE_CATEGORIES.includes(category));
+  }
+  for (const excluded of ["主题乐园", "水上乐园", "市集", "户外活动", "酒吧街", "夜市"]) {
+    assert.ok(!FLYAI_POI_CATEGORIES.includes(excluded));
+  }
 });
 
-check("自动补查只处理候选或路线不足，不在成功、凭证缺失或高德整体故障时放大调用", () => {
+check("默认两类为空后优先公园和博物馆，出现候选或九类查完即停止", () => {
+  const initial = ["自然风光", "文创街区"];
+  assert.equal(nextDiscoveryFallbackCategory(initial), "公园乐园");
+  assert.equal(nextDiscoveryFallbackCategory([...initial, "公园乐园"]), "博物馆");
+  assert.equal(nextDiscoveryFallbackCategory(FLYAI_POI_CATEGORIES), null);
+});
+
+check("自动补查只处理空候选，已有候选后的路线失败和外部故障不扩大调用", () => {
   const report = (overrides = {}) => ({
     ok: false,
     error: "飞猪返回成功但 itemList 为空",
@@ -195,9 +210,14 @@ check("自动补查只处理候选或路线不足，不在成功、凭证缺失�
 
   assert.equal(shouldSupplementDiscovery(report()), true, "飞猪空候选应补查");
   assert.equal(
-    shouldSupplementDiscovery(report({ error: null, insufficiency: "8 公里步行圈内不足 3 站", routableCount: 3 })),
-    true,
-    "路线不足应补查",
+    shouldSupplementDiscovery(report({
+      error: null,
+      insufficiency: "8 公里步行圈内不足 3 站",
+      routableCount: 3,
+      amap: { failedCalls: 0, log: [{}] },
+    })),
+    false,
+    "已有候选但路线不成立时不继续扩类",
   );
   assert.equal(shouldSupplementDiscovery(report({ ok: true })), false, "已成功就停止");
   assert.equal(
@@ -218,6 +238,13 @@ check("自动补查只处理候选或路线不足，不在成功、凭证缺失�
     false,
     "飞猪限流或 CLI 异常立即停止",
   );
+});
+
+check("九类均为空时返回面向用户的明确提示，不罗列九条 CLI 错误", () => {
+  const message = emptyDiscoveryMessage("测试城", FLYAI_POI_CATEGORIES);
+  assert.ok(message.includes("暂时没有查到测试城适合慢游的可用景点"));
+  assert.ok(message.includes("公园乐园"));
+  assert.ok(message.includes("稍后重试"));
 });
 
 console.log(`ALL ${passed} multi-city checks passed.`);
