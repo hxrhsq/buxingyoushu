@@ -104,6 +104,11 @@ export function sameCategories(left: readonly string[], right: readonly string[]
   return a.size === b.size && [...a].every((category) => b.has(category));
 }
 
+/** 即使切城后的清理 effect 尚未执行，也绝不把旧城市候选投影到新城市。 */
+export function discoverBatchForCity<T extends { cityName: string }>(cityName: string, batch: T | null): T | null {
+  return batch?.cityName === cityName ? batch : null;
+}
+
 /** 有效候选不足 3 条才补查；已有足够候选但路线不成立时如实报告，不无限扩类。 */
 export const DISCOVERY_FALLBACK_ORDER: readonly FlyAiPoiCategory[] = [
   "公园乐园",

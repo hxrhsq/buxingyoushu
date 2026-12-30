@@ -28,25 +28,9 @@ export function shouldRenderVerifiedRoutePanel(
   return hasRoute || feedback.report !== null || feedback.error !== null;
 }
 
-export interface VerificationScope {
-  cityName: string;
-  sequence: number;
-  closed: boolean;
-}
-export interface VerificationRequest {
-  scope: VerificationScope;
-  sequence: number;
-}
-
-export function createVerificationScope(cityName: string): VerificationScope {
-  return { cityName, sequence: 0, closed: false };
-}
-
-export function beginVerification(scope: VerificationScope | null): VerificationRequest | null {
-  if (!scope || scope.closed) return null;
-  return { scope, sequence: ++scope.sequence };
-}
-
-export function canApplyVerification(active: VerificationScope | null, request: VerificationRequest): boolean {
-  return active === request.scope && !request.scope.closed && request.sequence === request.scope.sequence;
-}
+export {
+  beginScopedRequest as beginVerification,
+  canApplyScopedRequest as canApplyVerification,
+  createRequestScope as createVerificationScope,
+} from "./request-scope.ts";
+export type { RequestScope as VerificationScope, ScopedRequest as VerificationRequest } from "./request-scope.ts";
