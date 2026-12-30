@@ -63,6 +63,10 @@ export function PlanActionBar({
     : hasPresetStart
       ? "集合点默认"
       : "集合点自动选最密片区";
+  const requestedCategories = route.report?.requestedCategories ?? itineraryCategories;
+  const selectionChanged = !sameCategories(requestedCategories, categories);
+  const autoSupplemented = !selectionChanged && !sameCategories(itineraryCategories, categories);
+  const supplementedCategories = itineraryCategories.filter((category) => !categories.includes(category));
 
   if (!hasRoute) {
     return (
@@ -98,9 +102,12 @@ export function PlanActionBar({
 
   return (
     <Bar>
-      {!sameCategories(itineraryCategories, categories) && <p className="mb-2 rounded-lg bg-paper px-2 py-1.5 text-[11px] leading-relaxed text-ink-500">
+      {selectionChanged && <p className="mb-2 rounded-lg bg-paper px-2 py-1.5 text-[11px] leading-relaxed text-ink-500">
         当前路线来自「{itineraryCategories.join(" + ")}」；已改选「{categories.join(" + ")}」。
         {jointLocked ? "改选不会修改双方确认版本。" : "新类别尚未生成，当前仍使用原路线。"}
+      </p>}
+      {autoSupplemented && <p className="mb-2 rounded-lg bg-paper px-2 py-1.5 text-[11px] leading-relaxed text-ink-500">
+        已自动补查「{supplementedCategories.join(" + ")}」，当前路线实际使用「{itineraryCategories.join(" + ")}」。
       </p>}
       {/* 「我到了」已内嵌到每一站的卡片里；这里只留一行状态，不再放整条横幅。
           点哪一站就是哪一站的讲解，不需要先在这里选站。 */}

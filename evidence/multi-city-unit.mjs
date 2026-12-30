@@ -15,7 +15,12 @@ import {
   findWalkableCluster,
   pickAutoStartFromAroundPois,
 } from "../src/lib/city-auto-start.ts";
-import { pickCity, SUPPORTED_CITIES } from "../src/lib/discovery.ts";
+import {
+  nextDiscoveryFallbackCategory,
+  pickCity,
+  shouldSupplementDiscovery,
+  SUPPORTED_CITIES,
+} from "../src/lib/discovery.ts";
 import { haversineMeters } from "../src/lib/geo.ts";
 import {
   cityConfigOf,
@@ -168,6 +173,51 @@ check("pickAutoStartFromAroundPois 优先选地铁/公园集合点并保持 >=60
   assert.ok(cluster4);
   const fb4 = fallbackClusterStart(cluster4, candidates4, "成都");
   assert.equal(fb4.excludedStopId, cluster4.anchor.id);
+});
+
+check("自动补查按步行适配度选择未查类别，全部查完后停止", () => {
+  assert.equal(nextDiscoveryFallbackCategory(["文创街区"]), "城市观光");
+  assert.equal(nextDiscoveryFallbackCategory(["自然风光"]), "文创街区");
+  assert.equal(nextDiscoveryFallbackCategory(["文创街区", "城市观光"]), "自然风光");
+  assert.equal(nextDiscoveryFallbackCategory(["文创街区", "城市观光", "自然风光"]), null);
+});
+
+check("自动补查只处理候选或路线不足，不在成功、凭证缺失或高德整体故障时放大调用", () => {
+  const report = (overrides = {}) => ({
+    ok: false,
+    error: "飞猪返回成功但 itemList 为空",
+    insufficiency: null,
+    routableCount: 0,
+    flyaiProofs: [{ exitCode: 0, stdoutBytes: 64 }],
+    amap: { failedCalls: 0, log: [] },
+    ...overrides,
+  });
+
+  assert.equal(shouldSupplementDiscovery(report()), true, "飞猪空候选应补查");
+  assert.equal(
+    shouldSupplementDiscovery(report({ error: null, insufficiency: "8 公里步行圈内不足 3 站", routableCount: 3 })),
+    true,
+    "路线不足应补查",
+  );
+  assert.equal(shouldSupplementDiscovery(report({ ok: true })), false, "已成功就停止");
+  assert.equal(
+    shouldSupplementDiscovery(report({ flyaiProofs: [], error: "缺少 FLYAI_API_KEY" })),
+    false,
+    "凭证缺失不补查",
+  );
+  assert.equal(
+    shouldSupplementDiscovery(report({ amap: { failedCalls: 3, log: [{}, {}, {}] } })),
+    false,
+    "高德整体故障不继续购买候选",
+  );
+  assert.equal(
+    shouldSupplementDiscovery(report({
+      error: "MCP HTTP 429: Rate limit exceeded",
+      flyaiProofs: [{ exitCode: 1, stdoutBytes: 0 }],
+    })),
+    false,
+    "飞猪限流或 CLI 异常立即停止",
+  );
 });
 
 console.log(`ALL ${passed} multi-city checks passed.`);

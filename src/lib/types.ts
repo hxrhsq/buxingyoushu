@@ -450,8 +450,10 @@ export interface VerifyReport {
   generatedAt: string;
   ok: boolean;
   error: string | null;
-  /** 飞猪候选来自哪些类别 */
+  /** 飞猪候选来自哪些类别（含服务端自动补查） */
   categories: string[];
+  /** 用户本次明确请求的类别；用于区分自动补查与生成后手动改选 */
+  requestedCategories?: string[];
   candidateCount: number;
   datum: DatumConclusion;
   start: RouteStart | null;

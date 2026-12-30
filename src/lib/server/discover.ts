@@ -15,6 +15,8 @@ if (typeof window !== "undefined") {
 
 /** 命中缓存就不发真实请求：同一城市+类别 2 小时内只花一次钱。 */
 const CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+/** 空结果只短缓存：既避免自动补查重复请求前序空类别，也允许上游稍后补录数据。 */
+const EMPTY_CACHE_TTL_MS = 5 * 60 * 1000;
 /** 每小时最多真实 spawn 多少次 CLI，防止连点或多标签页刷出费用。 */
 const HOURLY_CALL_CAP = 30;
 const HOUR_MS = 60 * 60 * 1000;
@@ -22,6 +24,7 @@ const HOUR_MS = 60 * 60 * 1000;
 interface CacheEntry {
   at: number;
   result: DiscoverCategoryResult;
+  negative?: boolean;
 }
 
 const cache = new Map<string, CacheEntry>();
@@ -37,7 +40,8 @@ function maskApiKey(key: string | undefined): string | null {
 function pruneCache(): void {
   const now = Date.now();
   for (const [key, entry] of cache) {
-    if (now - entry.at >= CACHE_TTL_MS) cache.delete(key);
+    const ttl = entry.negative ? EMPTY_CACHE_TTL_MS : CACHE_TTL_MS;
+    if (now - entry.at >= ttl) cache.delete(key);
   }
 }
 
@@ -152,8 +156,9 @@ async function discoverCategory(
   inflight.set(cacheKey, task);
   try {
     const result = await task;
-    // 只缓存成功结果，失败要允许立刻重试
-    if (!result.error) cache.set(cacheKey, { at: Date.now(), result });
+    // 正常结果缓存 2 小时；明确的空 itemList 只缓存 5 分钟，供补查复用。
+    const empty = isConfirmedEmptyResult(result);
+    if (!result.error || empty) cache.set(cacheKey, { at: Date.now(), result, negative: empty });
     return result;
   } finally {
     inflight.delete(cacheKey);
@@ -165,6 +170,15 @@ function asCacheHit(result: DiscoverCategoryResult): DiscoverCategoryResult {
     ...result,
     proof: result.proof ? { ...result.proof, cacheHit: true } : null,
   };
+}
+
+function isConfirmedEmptyResult(result: DiscoverCategoryResult): boolean {
+  return Boolean(
+    result.error?.includes("itemList 为空") &&
+    result.items.length === 0 &&
+    result.proof?.exitCode === 0 &&
+    result.proof.rawItemCount === 0,
+  );
 }
 
 async function callCategory(

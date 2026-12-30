@@ -62,6 +62,7 @@ import {
   type VerifiedChain,
 } from "@/lib/verified-chain";
 import type { FlyAiPoiCategory } from "@/lib/discovery";
+import { nextDiscoveryFallbackCategory, shouldSupplementDiscovery } from "@/lib/discovery";
 
 if (typeof window !== "undefined") {
   throw new Error("lib/server/verify 只能在 Next.js 服务端加载。");
@@ -144,6 +145,38 @@ export function amapServerStatus(): AmapServerStatus {
 }
 
 async function runPipeline(
+  cityName: string,
+  categories: FlyAiPoiCategory[],
+  startKeyword: string,
+  explicitStart: boolean,
+): Promise<VerifyReport> {
+  const activeCategories = [...categories];
+  let supplemented = false;
+
+  while (true) {
+    // 前序类别命中 discoverCity 缓存（包括短时空结果缓存），只新增尚未查过的类别。
+    const attempt = await runPipelineOnce(cityName, activeCategories, startKeyword, explicitStart);
+    const report: VerifyReport = { ...attempt, requestedCategories: [...categories] };
+    const next = nextDiscoveryFallbackCategory(activeCategories);
+    if (!next || !shouldSupplementDiscovery(report)) {
+      if (!supplemented || report.ok) return report;
+      const note = `本次自动补查涉及类别：${activeCategories.join("、")}。`;
+      return {
+        ...report,
+        error: report.error ? `${report.error}（${note}）` : null,
+        insufficiency: report.insufficiency ? `${report.insufficiency}（${note}）` : null,
+      };
+    }
+
+    console.info(
+      `[verify] ${cityName} 按「${activeCategories.join("、")}」未形成路线，自动补查「${next}」。`,
+    );
+    activeCategories.push(next);
+    supplemented = true;
+  }
+}
+
+async function runPipelineOnce(
   cityName: string,
   categories: FlyAiPoiCategory[],
   startKeyword: string,

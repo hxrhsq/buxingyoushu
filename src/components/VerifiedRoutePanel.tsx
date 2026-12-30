@@ -111,7 +111,9 @@ export function VerifiedRoutePanel({
   // 主界面只有一份「当前生效路线」：智能体调整过就显示调整后的，与左侧地图完全一致。
   const shownItinerary = activeItinerary ?? report?.itinerary ?? null;
   const official = jointRevision !== null && shownItinerary !== null;
-  const stale = report !== null && !sameCategories(report.categories, categories);
+  const requestedCategories = report?.requestedCategories ?? report?.categories ?? categories;
+  const stale = report !== null && !sameCategories(requestedCategories, categories);
+  const autoSupplemented = report !== null && !stale && !sameCategories(report.categories, categories);
   const badge = official
     ? { label: `双方确认 · v${jointRevision}`, className: "bg-brand-600/15 text-brand-700" }
     : loading ? PHASE_BADGE.loading
@@ -132,6 +134,11 @@ export function VerifiedRoutePanel({
       {!official && stale && (
         <p className="mt-2 rounded-lg bg-accent-50 p-2 text-[11px] leading-relaxed text-accent-700">
           已改选「{categories.join(" + ")}」，下方仍是「{report.categories.join(" + ")}」的核验结果。
+        </p>
+      )}
+      {!official && autoSupplemented && report && (
+        <p className="mt-2 rounded-lg bg-paper p-2 text-[11px] leading-relaxed text-ink-700">
+          「{requestedCategories.join(" + ")}」未能独立组成路线，已自动补查并按「{report.categories.join(" + ")}」生成。
         </p>
       )}
       {!official && loading && <p className="mt-2 text-[11px] text-ink-500">正在核验新类别，下方仍是旧结果。</p>}

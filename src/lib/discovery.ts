@@ -1,6 +1,6 @@
 import { CHINA_CITIES, pickStandardCity } from "./china-cities.ts";
 import { CITY_CONFIGS, isPresetCity } from "./verification.ts";
-import type { DiscoveredPoiMissingField } from "@/lib/types";
+import type { DiscoveredPoiMissingField, VerifyReport } from "@/lib/types";
 
 /** 浏览器只调这一个站内地址，飞猪凭证与 CLI 调用都留在服务端。 */
 export const DISCOVER_ENDPOINT = "/api/discover";
@@ -89,4 +89,24 @@ export function sameCategories(left: readonly string[], right: readonly string[]
   const a = new Set(left);
   const b = new Set(right);
   return a.size === b.size && [...a].every((category) => b.has(category));
+}
+
+/** 自动补查只在当前类别无法形成路线时触发，不把每次生成固定放大成三次飞猪调用。 */
+export const DISCOVERY_FALLBACK_ORDER: readonly FlyAiPoiCategory[] = ["文创街区", "城市观光", "自然风光"];
+
+export function nextDiscoveryFallbackCategory(requested: readonly string[]): FlyAiPoiCategory | null {
+  const used = new Set(requested);
+  return DISCOVERY_FALLBACK_ORDER.find((category) => !used.has(category)) ?? null;
+}
+
+/** 数据不足才补查；外部服务故障不继续增加调用。 */
+export function shouldSupplementDiscovery(report: VerifyReport): boolean {
+  if (report.ok) return false;
+  if (report.amap.failedCalls > 0 && report.routableCount === 0) return false;
+  if (report.insufficiency) return true;
+  if (report.amap.log.length > 0 || !report.flyaiProofs.length) return false;
+  const flyaiCompleted = report.flyaiProofs.every((proof) => proof.exitCode === 0 && proof.stdoutBytes > 0);
+  if (!flyaiCompleted) return false;
+  if (report.error?.includes("飞猪返回非成功状态") || report.error?.includes("输出不是合法 JSON")) return false;
+  return true;
 }
