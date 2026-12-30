@@ -1,5 +1,5 @@
 import { authFailure, buildSnapshot, readBoundedJson, readToken, shortId, statusFor, viewOf } from "@/lib/server/plan-http";
-import { identifyRole, noteWrite, runPlanMutation } from "@/lib/server/plan-store";
+import { identifyRole, noteWrite, runPlanMutation, withPlanLock } from "@/lib/server/plan-store";
 import { connection } from "next/server";
 
 /**
@@ -25,6 +25,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ pla
   const contentHash = shortId(parsed.body.contentHash, "contentHash");
   if (!contentHash) return Response.json({ error: "必须带你所确认版本的 contentHash。" }, { status: 400 });
 
-  const result = await runPlanMutation(planId, { kind: "confirm", role: identified.role, revision, contentHash });
+  const result = await withPlanLock(planId, () =>
+    runPlanMutation(planId, { kind: "confirm", role: identified.role, revision, contentHash }),
+  );
   return Response.json({ result: viewOf(result), snapshot: buildSnapshot(planId, identified.role) }, { status: statusFor(result.code) });
 }

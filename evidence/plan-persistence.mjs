@@ -77,10 +77,16 @@ async function runPhase(phase) {
       expectedRevision: 1, attemptId: "w-b", confirmCost: false,
     });
     const head = store.planSnapshot(planId, "A");
-    await store.runPlanMutation(planId, { kind: "confirm", role: "B", revision: head.headRevision, contentHash: head.head.contentHash });
-    const confirmed = await store.runPlanMutation(planId, {
-      kind: "confirm", role: "A", revision: head.headRevision, contentHash: head.head.contentHash,
-    });
+    // 并发触发 B 与 A 确认同一版本（同时覆盖 withPlanLock 可重入与直接调用 runPlanMutation），验证草稿模式不会丢失先完成方的确认
+    const [confirmedB, confirmed] = await Promise.all([
+      store.withPlanLock(planId, () =>
+        store.runPlanMutation(planId, { kind: "confirm", role: "B", revision: head.headRevision, contentHash: head.head.contentHash }),
+      ),
+      store.runPlanMutation(planId, {
+        kind: "confirm", role: "A", revision: head.headRevision, contentHash: head.head.contentHash,
+      }),
+    ]);
+    const afterConfirm = store.planSnapshot(planId, "A");
     fs.writeFileSync(HANDOFF, JSON.stringify({
       planId,
       tokens: created.tokens,
@@ -90,7 +96,11 @@ async function runPhase(phase) {
       cap,
       confirmedCode: confirmed.code,
     }), "utf8");
-    say("写入阶段：双方确认同一版本", confirmed.code === "ok", { code: confirmed.code });
+    say(
+      "写入阶段：并发确认同一版本不互相覆盖且正式生效",
+      confirmedB.code === "ok" && confirmed.code === "ok" && afterConfirm?.officialRevision === head.headRevision,
+      { codeB: confirmedB.code, codeA: confirmed.code, officialRevision: afterConfirm?.officialRevision },
+    );
   }
 
   if (phase === "write-failure") {

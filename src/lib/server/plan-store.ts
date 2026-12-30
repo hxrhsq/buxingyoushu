@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { amapCounters, planWalking } from "./amap";
 import { factsStoreStatus, getFactSet, restoreFactSet, type FactSummary } from "./facts";
 import { mintPlanId, mintRoleToken, hashCredential, credentialMatches } from "./plan-tickets";
@@ -222,10 +223,16 @@ function liveFacts(record: PlanRecord): FactSet | null {
   return getFactSet(record.facts.factsId);
 }
 
+const heldPlanLocks = new AsyncLocalStorage<Set<string>>();
+
 export function withPlanLock<T>(planId: string, task: () => Promise<T>): Promise<T> {
+  if (heldPlanLocks.getStore()?.has(planId)) return task();
   const record = recordOf(planId);
   if (!record) return task();
-  const run = record.lock.then(task, task);
+  const nextHeld = new Set(heldPlanLocks.getStore() ?? []);
+  nextHeld.add(planId);
+  const wrapped = () => heldPlanLocks.run(nextHeld, task);
+  const run = record.lock.then(wrapped, wrapped);
   record.lock = run.then(
     () => undefined,
     () => undefined,
@@ -433,33 +440,36 @@ function planDeadResult(): MutationResult {
 
 /**
  * 每次修改先应用到克隆草稿；只有包含该草稿的快照写成功，才提交内存与事实库。
- * 保存失败时原状态完全不变，角色确认、撤销、报价与补测账本都不会出现半提交。
+ * 同一方案内的修改通过可重入 withPlanLock 整体串行（防止并发确认/补测草稿互相覆盖），
+ * 不同方案的耗时补测仍然并行，仅在最终快照写盘时走 planWriteTail 串行。
  */
 export async function runPlanMutation(planId: string, mutation: PlanMutation): Promise<MutationResult> {
-  const record = recordOf(planId);
-  if (!record) return planDeadResult();
-  const draft: PlanRecord = {
-    ...record,
-    state: structuredClone(record.state),
-    facts: structuredClone(record.facts),
-  };
-  const result = await applyPlanMutation(draft, mutation);
+  return withPlanLock(planId, async () => {
+    const record = recordOf(planId);
+    if (!record) return planDeadResult();
+    const draft: PlanRecord = {
+      ...record,
+      state: structuredClone(record.state),
+      facts: structuredClone(record.facts),
+    };
+    const result = await applyPlanMutation(draft, mutation);
 
-  return enqueuePlanWrite(async () => {
-    // 耗时补测期间方案可能被容量/TTL 清理，不能借草稿提交把它复活。
-    if (plans.get(planId) !== record) return planDeadResult();
-    const saved = await persistSnapshot(collectPlans({ planId, state: draft.state, facts: draft.facts }));
-    if (!saved.ok) {
-      return {
-        ...result,
-        code: "persist-failed",
-        message: `快照没能写入（${saved.error}）。本次修改没有提交，内存与磁盘仍保持原版本；已发生的外部请求可能仍计入全局额度。请按当前版本重试。`,
-      };
-    }
-    record.state = draft.state;
-    record.facts = draft.facts;
-    restoreFactSet(record.facts);
-    return result;
+    return enqueuePlanWrite(async () => {
+      // 耗时补测期间方案可能被容量/TTL 清理，不能借草稿提交把它复活。
+      if (plans.get(planId) !== record) return planDeadResult();
+      const saved = await persistSnapshot(collectPlans({ planId, state: draft.state, facts: draft.facts }));
+      if (!saved.ok) {
+        return {
+          ...result,
+          code: "persist-failed",
+          message: `快照没能写入（${saved.error}）。本次修改没有提交，内存与磁盘仍保持原版本；已发生的外部请求可能仍计入全局额度。请按当前版本重试。`,
+        };
+      }
+      record.state = draft.state;
+      record.facts = draft.facts;
+      restoreFactSet(record.facts);
+      return result;
+    });
   });
 }
 
