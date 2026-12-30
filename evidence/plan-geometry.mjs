@@ -125,7 +125,10 @@ check("违反现行底线挂起后旧正式几何不可读", noSolution.code ===
 
 const expiring = await prepared();
 const live = await confirmed(expiring);
-expiring.facts.measuredAt = new Date(Date.now() - 6 * 60 * 60 * 1000 - 1).toISOString();
+// 事务提交会替换 facts 对象，不能修改 prepared() 留下的旧引用；经公开读取入口取得当前正式事实。
+const currentFacts = store.planForBrief(expiring.planId);
+if (!currentFacts) throw new Error("过期测试前事实应仍然有效");
+currentFacts.facts.measuredAt = new Date(Date.now() - 6 * 60 * 60 * 1000 - 1).toISOString();
 const expired = await call({ planId: expiring.planId, officialRevision: live.officialRevision, legs: live.itinerary.legs.map(pair) }, expiring.tokens.B);
 check("事实过期时即便已确认也拒绝且提示重新核验", refused(expired, 409) && expired.data.error.includes("事实层已过期"));
 await store.runPlanMutation(plan.planId, { kind: "revoke", role: "A" });
