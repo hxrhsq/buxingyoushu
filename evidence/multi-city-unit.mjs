@@ -18,7 +18,9 @@ import {
 import {
   DISCOVER_CHOICE_CATEGORIES,
   emptyDiscoveryMessage,
+  estimateCompactChainStops,
   FLYAI_POI_CATEGORIES,
+  MAX_DISPERSED_SUPPLEMENTS,
   nextDiscoveryFallbackCategory,
   pickCity,
   shouldSupplementDiscovery,
@@ -230,6 +232,57 @@ check("九类均为空时返回面向用户的明确提示，不罗列九条 CLI
   assert.ok(message.includes("暂时没有查到测试城适合慢游的可用景点"));
   assert.ok(message.includes("公园乐园"));
   assert.ok(message.includes("稍后重试"));
+});
+
+check("广安类分散候选：数量虽 >= 3 但直线间距 > 1.6km 时标为 dispersed，自动受控补查老城慢游类别", () => {
+  const batch = (statuses) => ({ results: statuses.map((status) => ({ status })) });
+  // 4 个公园相距 2.6km ~ 12km：无法形成单跳 <= 1.6km 的 3 站慢游簇
+  const dispersedPois = [
+    { position: { lat: 30.456, lng: 106.633 } },
+    { position: { lat: 30.482, lng: 106.638 } },
+    { position: { lat: 30.431, lng: 106.612 } },
+    { position: { lat: 30.521, lng: 106.642 } },
+  ];
+  assert.equal(estimateCompactChainStops(dispersedPois), 1);
+  const dispersedSummary = summarizeDiscovery(batch(["ok", "ok"]), 4, 4, 3, dispersedPois);
+  assert.equal(dispersedSummary.status, "dispersed");
+  assert.equal(dispersedSummary.compactChainStops, 1);
+
+  // 受控补查：未超过 MAX_DISPERSED_SUPPLEMENTS 时继续补查博物馆/公园等，达到上限后停止
+  assert.equal(shouldSupplementDiscovery({ ok: false, discovery: dispersedSummary }, 0), true);
+  assert.equal(
+    shouldSupplementDiscovery({ ok: false, discovery: dispersedSummary }, MAX_DISPERSED_SUPPLEMENTS - 1),
+    true,
+  );
+  assert.equal(
+    shouldSupplementDiscovery({ ok: false, discovery: dispersedSummary }, MAX_DISPERSED_SUPPLEMENTS),
+    false,
+  );
+
+  // 补查进老城博物馆/广场后形成 3 站 <= 1.6km 紧凑链，立即变为 ready 停止补查
+  const enrichedPois = [
+    ...dispersedPois,
+    { position: { lat: 30.461, lng: 106.635 } },
+    { position: { lat: 30.466, lng: 106.637 } },
+  ];
+  assert.equal(estimateCompactChainStops(enrichedPois), 3);
+  const readySummary = summarizeDiscovery(batch(["ok", "ok", "ok"]), 6, 6, 3, enrichedPois);
+  assert.equal(readySummary.status, "ready");
+  assert.equal(shouldSupplementDiscovery({ ok: false, discovery: readySummary }, 1), false);
+});
+
+check("fallbackClusterStart 在全城总候选 >= 4 但核心簇仅 2 站时不吞掉核心景点", () => {
+  const twoCorePlusTwoFar = [
+    { id: "c1", name: "东湖公园", position: { lat: 30.456, lng: 106.633 }, status: "matched", adname: "广安区" },
+    { id: "c2", name: "市博物馆", position: { lat: 30.461, lng: 106.636 }, status: "matched", adname: "广安区" },
+    { id: "far1", name: "远郊景区A", position: { lat: 30.55, lng: 106.71 }, status: "matched", adname: "广安区" },
+    { id: "far2", name: "远郊景区B", position: { lat: 30.38, lng: 106.55 }, status: "matched", adname: "前锋区" },
+  ];
+  const cluster = findWalkableCluster(twoCorePlusTwoFar);
+  assert.ok(cluster);
+  assert.equal(cluster.coreCount, 2);
+  const fb = fallbackClusterStart(cluster, twoCorePlusTwoFar, "广安");
+  assert.equal(fb.excludedStopId, null, "核心簇仅 2 站时应保留两站参与规划，不把其一排除");
 });
 
 console.log(`ALL ${passed} multi-city checks passed.`);

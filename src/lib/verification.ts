@@ -231,9 +231,16 @@ export const DEVIATION_SUSPECT_METERS = 200;
 /** 两种坐标系假设至少要比这个差距更明显，才敢说判定成立。 */
 export const DATUM_DECISIVE_METERS = 100;
 
-/** 最少凑够几站才叫一条行程。 */
+/** 常规行程优先凑 3~4 站；当 3~4 站均超出适老步行红线时，允许降为 2 站紧凑慢游，绝不硬拉长途步行段。 */
 export const MIN_STOPS = 3;
+export const COMPACT_MIN_STOPS = 2;
 export const MAX_STOPS = 4;
+
+/** 适老纯步行默认单段红线：任意两站（含起点→首站）连续步行不超过 1500 米（约 20 分钟）。 */
+export const DEFAULT_MAX_SEGMENT_METERS = 1_500;
+
+/** 适老纯步行默认全程红线：整趟纯步行累计不超过 3500 米，防止中小城市把散落全城的景点硬串成「走崩」路线。 */
+export const DEFAULT_MAX_WALK_METERS = 3_500;
 
 /** 路径规划前按「从起点步行多久」先筛掉太远的，控制两两测量的调用量。 */
 export const SHORTLIST_SIZE = 6;

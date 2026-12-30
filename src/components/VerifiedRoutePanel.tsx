@@ -12,7 +12,14 @@ import { sameCategories, type FlyAiPoiCategory } from "@/lib/discovery";
 import { auxiliaryLookupStatusLabel } from "@/lib/verification-view";
 import type { VerifiedRoute, VerifyPhase } from "@/hooks/useVerifiedRoute";
 import type { AgentController } from "@/hooks/useAgent";
-import { MATCH_STATUS_LABELS, OPENING_STATUS_LABELS } from "@/lib/verification";
+import {
+  COMPACT_MIN_STOPS,
+  DEFAULT_MAX_SEGMENT_METERS,
+  DEFAULT_MAX_WALK_METERS,
+  MATCH_STATUS_LABELS,
+  MIN_STOPS,
+  OPENING_STATUS_LABELS,
+} from "@/lib/verification";
 import {
   billOf,
   DEFAULT_PACE_MULTIPLIER,
@@ -116,6 +123,11 @@ export function VerifiedRoutePanel({
   const requestedCategories = report?.requestedCategories ?? report?.categories ?? categories;
   const stale = report !== null && !sameCategories(requestedCategories, categories);
   const autoSupplemented = report !== null && !stale && !sameCategories(report.categories, categories);
+  const compactTwoStopMode =
+    !official &&
+    shownItinerary !== null &&
+    shownItinerary.stops.length === COMPACT_MIN_STOPS &&
+    shownItinerary.stops.length < MIN_STOPS;
   const badge = official
     ? { label: `双方确认 · v${jointRevision}`, className: "bg-brand-600/15 text-brand-700" }
     : loading ? PHASE_BADGE.loading
@@ -140,7 +152,12 @@ export function VerifiedRoutePanel({
       )}
       {!official && autoSupplemented && report && (
         <p className="mt-2 rounded-lg bg-paper p-2 text-[11px] leading-relaxed text-ink-700">
-          「{requestedCategories.join(" + ")}」未能独立组成路线，已自动补查并按「{report.categories.join(" + ")}」生成。
+          「{requestedCategories.join(" + ")}」未能独立组成紧凑慢游路线，已自动补查并按「{report.categories.join(" + ")}」生成。
+        </p>
+      )}
+      {compactTwoStopMode && !routeAdjusted && (
+        <p className="mt-2 rounded-lg bg-brand-50/70 p-2 text-[11px] leading-relaxed text-brand-700 ring-1 ring-brand-600/20">
+          已按适老纯步行红线（单段 ≤ {DEFAULT_MAX_SEGMENT_METERS} 米、全程纯步行 ≤ {DEFAULT_MAX_WALK_METERS} 米）精选 {COMPACT_MIN_STOPS} 站紧凑慢游，自动舍弃需长途步行的较远景点。
         </p>
       )}
       {!official && loading && <p className="mt-2 text-[11px] text-ink-500">正在核验新类别，下方仍是旧结果。</p>}

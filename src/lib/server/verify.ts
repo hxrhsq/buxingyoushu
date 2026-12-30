@@ -15,6 +15,7 @@ import type {
   DatumConclusion,
   DatumProbe,
   DiscoveredPoi,
+  DiscoverySummary,
   FlyAiCallProof,
   LatLng,
   OpeningStatus,
@@ -27,6 +28,7 @@ import type {
 import {
   BUFFER_MINUTES,
   BUDGET_MINUTES,
+  COMPACT_MIN_STOPS,
   DATUM_DECISIVE_METERS,
   DEFAULT_VERIFY_CATEGORIES,
   DEVIATION_SUSPECT_METERS,
@@ -62,7 +64,13 @@ import {
   type VerifiedChain,
 } from "@/lib/verified-chain";
 import type { FlyAiPoiCategory } from "@/lib/discovery";
-import { emptyDiscoveryMessage, nextDiscoveryFallbackCategory, shouldSupplementDiscovery, summarizeDiscovery } from "@/lib/discovery";
+import {
+  emptyDiscoveryMessage,
+  nextDiscoveryFallbackCategory,
+  shouldSupplementDiscovery,
+  shouldSupplementDiscoverySummary,
+  summarizeDiscovery,
+} from "@/lib/discovery";
 
 if (typeof window !== "undefined") {
   throw new Error("lib/server/verify 只能在 Next.js 服务端加载。");
@@ -151,19 +159,25 @@ async function runPipeline(
   explicitStart: boolean,
 ): Promise<VerifyReport> {
   const activeCategories = [...categories];
-  let supplemented = false;
+  let supplementCount = 0;
 
   while (true) {
-    // 前序类别命中 discoverCity 缓存（包括短时空结果缓存），只新增尚未查过的类别。
-    const attempt = await runPipelineOnce(cityName, activeCategories, startKeyword, explicitStart);
-    const report: VerifyReport = { ...attempt, requestedCategories: [...categories] };
     const next = nextDiscoveryFallbackCategory(activeCategories);
-    const canSupplement = shouldSupplementDiscovery(report);
+    // 前序类别命中 discoverCity 缓存（包括短时空结果缓存），只新增尚未查过的类别。
+    const attempt = await runPipelineOnce(
+      cityName,
+      activeCategories,
+      startKeyword,
+      explicitStart,
+      (discovery) => Boolean(next) && shouldSupplementDiscoverySummary(discovery, supplementCount),
+    );
+    const report: VerifyReport = { ...attempt, requestedCategories: [...categories] };
+    const canSupplement = Boolean(next) && shouldSupplementDiscovery(report, supplementCount);
     if (!next || !canSupplement) {
-      if (!next && canSupplement && report.discovery?.status === "empty") {
+      if (!next && shouldSupplementDiscovery(report, supplementCount) && report.discovery?.status === "empty") {
         return { ...report, error: emptyDiscoveryMessage(cityName, activeCategories), insufficiency: null };
       }
-      if (!supplemented || report.ok) return report;
+      if (supplementCount === 0 || report.ok) return report;
       const note = `本次自动补查涉及类别：${activeCategories.join("、")}。`;
       return {
         ...report,
@@ -173,10 +187,10 @@ async function runPipeline(
     }
 
     console.info(
-      `[verify] ${cityName} 按「${activeCategories.join("、")}」未形成路线，自动补查「${next}」。`,
+      `[verify] ${cityName} 按「${activeCategories.join("、")}」候选不足或过散（${report.discovery?.status ?? "unknown"}），自动补查「${next}」。`,
     );
     activeCategories.push(next);
-    supplemented = true;
+    supplementCount += 1;
   }
 }
 
@@ -185,6 +199,7 @@ async function runPipelineOnce(
   categories: FlyAiPoiCategory[],
   startKeyword: string,
   explicitStart: boolean,
+  shouldDeferToSupplement: (discovery: DiscoverySummary) => boolean = () => false,
 ): Promise<VerifyReport> {
   const generatedAt = new Date().toISOString();
   const log: AmapCallLogEntry[] = [];
@@ -225,15 +240,20 @@ async function runPipelineOnce(
   const officeRejected = discovered.filter((item) => isAdministrativeOfficeName(item.name));
   const candidates = discovered.filter((item) => !isAdministrativeOfficeName(item.name));
   const candidateCount = discovered.length;
-  const discovery = summarizeDiscovery(batch, candidateCount, candidates.length, MIN_STOPS);
-  if (candidates.length < MIN_STOPS) {
+  const discovery = summarizeDiscovery(batch, candidateCount, candidates.length, MIN_STOPS, candidates);
+  const deferToSupplement = shouldDeferToSupplement(discovery);
+  if (deferToSupplement || candidates.length < COMPACT_MIN_STOPS) {
+    const reason =
+      discovery.status === "dispersed"
+        ? `当前类别的 ${candidates.length} 个有效候选分布较分散，尚未形成单段 1.5 公里内的紧凑慢游圈；将在上游响应正常时尝试补查公园、博物馆等老城类别。`
+        : `当前类别只有 ${candidates.length} 个有效候选，少于组成一条慢游行程最少需要的 ${COMPACT_MIN_STOPS} 个；将在上游响应正常时尝试补查其它慢游类别。`;
     return {
       ...base,
       ok: false,
       error: null,
       discovery,
       candidateCount,
-      datum: { probes: [], flyaiDatum: null, reason: "有效候选不足 3 个，尚未消耗高德核验调用" },
+      datum: { probes: [], flyaiDatum: null, reason: "候选数量或聚簇密度未达标，尚未消耗高德核验调用" },
       start: null,
       matches: [],
       matchedCount: 0,
@@ -241,7 +261,7 @@ async function runPipelineOnce(
       unverifiedCount: 0,
       routableCount: 0,
       itinerary: null,
-      insufficiency: `当前类别只有 ${candidates.length} 个有效候选，少于组成一条行程所需的 ${MIN_STOPS} 个；将在上游响应正常时尝试补查其它慢游类别。`,
+      insufficiency: reason,
       rejections: officeRejected.map((item) => ({
         name: item.name,
         reason: "名字是行政办公点（居委会/村委会一类），不适合作为步行终点；未消耗高德调用",
@@ -312,7 +332,7 @@ async function runPipelineOnce(
     rejections.push({ name: match.name, reason: match.routableReason || match.reason || "未通过地理核验" });
   }
 
-  if (routable.length < MIN_STOPS) {
+  if (routable.length < COMPACT_MIN_STOPS) {
     return {
       ...base,
       ok: false,
@@ -326,7 +346,7 @@ async function runPipelineOnce(
       unverifiedCount,
       routableCount: routable.length,
       itinerary: null,
-      insufficiency: `通过地理核验的地点只有 ${routable.length} 个，少于组成一条行程所需的 ${MIN_STOPS} 个。这里不会用未经核验或虚构的地点凑数。`,
+      insufficiency: `通过地理核验的地点只有 ${routable.length} 个，少于组成一条慢游行程最少需要的 ${COMPACT_MIN_STOPS} 个。这里不会用未经核验或虚构的地点凑数。`,
       rejections,
       amap: usage(log),
       flyaiProofs,
@@ -411,7 +431,7 @@ async function runPipelineOnce(
       ? "（该城当前类别候选分布较分散，可在首页点「换起点」输入您住的酒店/片区，或到「核验明细」切换其他类别再试。）"
       : "";
 
-  if (reachable.length < MIN_STOPS) {
+  if (reachable.length < COMPACT_MIN_STOPS) {
     return {
       ...base,
       ok: false,
@@ -425,7 +445,7 @@ async function runPipelineOnce(
       unverifiedCount,
       routableCount: routable.length,
       itinerary: null,
-      insufficiency: `地理核验通过 ${routable.length} 个，但在 ${MAX_STRAIGHT_LINE_METERS / 1000} 公里步行圈内只有 ${reachable.length} 个能算出真实步行路线，少于 ${MIN_STOPS} 个，无法组成行程。${dispersionHint}`,
+      insufficiency: `地理核验通过 ${routable.length} 个，但在 ${MAX_STRAIGHT_LINE_METERS / 1000} 公里步行圈内只有 ${reachable.length} 个能算出真实步行路线，少于最少需要的 ${COMPACT_MIN_STOPS} 个，无法组成行程。${dispersionHint}`,
       rejections,
       amap: usage(log),
       flyaiProofs,
@@ -484,7 +504,7 @@ async function runPipelineOnce(
   }
 
   const pool = shortlist.filter((item) => !conflicted.has(item.match.flyaiId));
-  if (pool.length < MIN_STOPS) {
+  if (pool.length < COMPACT_MIN_STOPS) {
     return {
       ...base,
       ok: false,
@@ -498,14 +518,14 @@ async function runPipelineOnce(
       unverifiedCount,
       routableCount: routable.length,
       itinerary: null,
-      insufficiency: `排除营业时间确认冲突的地点后只剩 ${pool.length} 个，少于 ${MIN_STOPS} 个。`,
+      insufficiency: `排除营业时间确认冲突的地点后只剩 ${pool.length} 个，少于最少需要的 ${COMPACT_MIN_STOPS} 个。`,
       rejections,
       amap: usage(log),
       flyaiProofs,
     };
   }
 
-  /* 9. 穷举 3~4 站的有序组合，用真实步行耗时挑出四小时内最充实的一条。 */
+  /* 9. 优先穷举满足适老纯步行红线（单段 ≤ 1.5km、全程 ≤ 3.5km）的 3~4 站组合；3~4 站超红线时降为 2 站紧凑慢游。 */
   const chainAnalysis = analyzeVerifiedChains(pool, pairLegs);
   const chosen = chainAnalysis.best;
   if (!chosen) {
@@ -532,7 +552,10 @@ async function runPipelineOnce(
   for (const item of pool.filter((entry) => !chosen.items.includes(entry))) {
     rejections.push({
       name: item.match.name,
-      reason: "组合可行，但不是四小时内最优顺序（已选出总耗时更短的组合）",
+      reason:
+        chosen.items.length < MIN_STOPS || chainAnalysis.distanceRejectedCount > 0
+          ? "与当前核心慢游簇距离较远（拼入会超出单段 1.5 公里或全程 3.5 公里的适老纯步行红线），已自动舍弃"
+          : "组合可行，但不是四小时内最优顺序（已选出总耗时更短的组合）",
     });
   }
 

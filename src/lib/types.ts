@@ -142,7 +142,7 @@ export interface DiscoverBatch {
   results: DiscoverCategoryResult[];
 }
 
-export type DiscoveryDecisionStatus = "empty" | "insufficient" | "ready" | "unavailable";
+export type DiscoveryDecisionStatus = "empty" | "insufficient" | "dispersed" | "ready" | "unavailable";
 
 export interface DiscoverySummary {
   status: DiscoveryDecisionStatus;
@@ -150,6 +150,8 @@ export interface DiscoverySummary {
   candidateCount: number;
   /** 剔除行政办公点后的可用候选数。 */
   usableCandidateCount: number;
+  /** 按飞猪坐标预估的最长紧凑步行簇站数（单跳直线 ≤ 1.6km、总跨度 ≤ 3.5km）；未传入候选坐标时缺省。 */
+  compactChainStops?: number;
 }
 
 /* ── 第三阶段：高德地理验证与四小时路线可行性校验 ───────────────────── */

@@ -1,6 +1,14 @@
 import { CHINA_CITIES, pickStandardCity } from "./china-cities.ts";
-import { CITY_CONFIGS, isPresetCity } from "./verification.ts";
-import type { DiscoverBatch, DiscoveredPoiMissingField, DiscoverySummary, VerifyReport } from "@/lib/types";
+import { haversineMeters } from "./geo.ts";
+import { CITY_CONFIGS, DEFAULT_MAX_WALK_METERS, isPresetCity } from "./verification.ts";
+import type {
+  DiscoverBatch,
+  DiscoveredPoi,
+  DiscoveredPoiMissingField,
+  DiscoverySummary,
+  LatLng,
+  VerifyReport,
+} from "@/lib/types";
 
 /** 浏览器只调这一个站内地址，飞猪凭证与 CLI 调用都留在服务端。 */
 export const DISCOVER_ENDPOINT = "/api/discover";
@@ -109,7 +117,7 @@ export function discoverBatchForCity<T extends { cityName: string }>(cityName: s
   return batch?.cityName === cityName ? batch : null;
 }
 
-/** 有效候选不足 3 条才补查；已有足够候选但路线不成立时如实报告，不无限扩类。 */
+/** 有效候选不足 3 条或散落全城凑不出紧凑步行簇时按序补查；优先公园、博物馆等老城慢游类别。 */
 export const DISCOVERY_FALLBACK_ORDER: readonly FlyAiPoiCategory[] = [
   "公园乐园",
   "博物馆",
@@ -122,9 +130,72 @@ export const DISCOVERY_FALLBACK_ORDER: readonly FlyAiPoiCategory[] = [
   "文创街区",
 ];
 
+/**
+ * 单段实际步行 ≤ 1500m 对应的直线距离必要条件（含约 100m 景区出入口容差）：
+ * 若两点直线距离 > 1600m，由于直线距离恒 ≤ 步行距离，它们绝无可能一段纯步行 ≤ 1500m。
+ */
+export const COMPACT_DISCOVERY_HOP_METERS = 1_600;
+
+/**
+ * 当候选总数已 ≥ 3 但彼此过于分散（status === "dispersed"）时，最多额外补查 4 个慢游类别，
+ * 一旦凑出 ≥ 3 站的紧凑簇立即停止，兼顾老城成团率与飞猪小时配额。
+ */
+export const MAX_DISPERSED_SUPPLEMENTS = 4;
+
 export function nextDiscoveryFallbackCategory(requested: readonly string[]): FlyAiPoiCategory | null {
   const used = new Set(requested);
   return DISCOVERY_FALLBACK_ORDER.find((category) => !used.has(category)) ?? null;
+}
+
+/**
+ * 在消耗高德调用之前，根据飞猪候选坐标预估最多能形成几站紧凑步行链（0 / 1 / 2 / 3）。
+ * 对缺少坐标（position === null）的候选采用乐观估计（假定经高德落点后可能就近），
+ * 避免仅因飞猪缺坐标而误触发额外补查。
+ */
+export function estimateCompactChainStops(
+  candidates: readonly Pick<DiscoveredPoi, "position">[],
+  maxHopMeters = COMPACT_DISCOVERY_HOP_METERS,
+  maxTotalSpanMeters = DEFAULT_MAX_WALK_METERS,
+): number {
+  if (!candidates.length) return 0;
+  const positioned: LatLng[] = [];
+  let unpositionedCount = 0;
+  for (const item of candidates) {
+    if (item.position) positioned.push(item.position);
+    else unpositionedCount += 1;
+  }
+
+  let maxPositioned = positioned.length > 0 ? 1 : 0;
+  const n = positioned.length;
+  if (n >= 2) {
+    const dist: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+    for (let i = 0; i < n; i += 1) {
+      for (let j = i + 1; j < n; j += 1) {
+        const d = haversineMeters(positioned[i], positioned[j]);
+        dist[i][j] = d;
+        dist[j][i] = d;
+        if (d <= maxHopMeters && maxPositioned < 2) {
+          maxPositioned = 2;
+        }
+      }
+    }
+    if (n >= 3 && maxPositioned >= 2) {
+      outer: for (let i = 0; i < n; i += 1) {
+        for (let j = 0; j < n; j += 1) {
+          if (j === i || dist[i][j] > maxHopMeters) continue;
+          for (let k = 0; k < n; k += 1) {
+            if (k === i || k === j || dist[j][k] > maxHopMeters) continue;
+            if (dist[i][j] + dist[j][k] <= maxTotalSpanMeters) {
+              maxPositioned = 3;
+              break outer;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return Math.min(3, candidates.length, maxPositioned + unpositionedCount);
 }
 
 export function summarizeDiscovery(
@@ -132,26 +203,43 @@ export function summarizeDiscovery(
   candidateCount: number,
   usableCandidateCount: number,
   minimumCandidates = 3,
+  candidates?: readonly Pick<DiscoveredPoi, "position">[],
 ): DiscoverySummary {
-  const enough = usableCandidateCount >= minimumCandidates;
+  const compactChainStops = candidates ? estimateCompactChainStops(candidates) : undefined;
+  const compactEnough = compactChainStops === undefined || compactChainStops >= minimumCandidates;
+  const enough = usableCandidateCount >= minimumCandidates && compactEnough;
   const hasError = batch.results.some((result) => result.status === "error");
+  const status = enough
+    ? "ready"
+    : hasError
+      ? "unavailable"
+      : candidateCount === 0
+        ? "empty"
+        : usableCandidateCount < minimumCandidates
+          ? "insufficient"
+          : "dispersed";
   return {
-    status: enough
-      ? "ready"
-      : hasError
-        ? "unavailable"
-        : candidateCount === 0
-          ? "empty"
-          : "insufficient",
+    status,
     candidateCount,
     usableCandidateCount,
+    ...(compactChainStops !== undefined ? { compactChainStops } : {}),
   };
 }
 
-/** 仅在真实响应有效且有效候选不足 3 条时补查；上游或字段异常不得扩大调用。 */
-export function shouldSupplementDiscovery(report: VerifyReport): boolean {
+export function shouldSupplementDiscoverySummary(
+  discovery: DiscoverySummary | undefined,
+  supplementCount = 0,
+): boolean {
+  if (!discovery) return false;
+  if (discovery.status === "empty" || discovery.status === "insufficient") return true;
+  if (discovery.status === "dispersed") return supplementCount < MAX_DISPERSED_SUPPLEMENTS;
+  return false;
+}
+
+/** 仅在真实响应有效且候选不足或过于分散时补查；上游或字段异常不得扩大调用。 */
+export function shouldSupplementDiscovery(report: VerifyReport, supplementCount = 0): boolean {
   if (report.ok) return false;
-  return report.discovery?.status === "empty" || report.discovery?.status === "insufficient";
+  return shouldSupplementDiscoverySummary(report.discovery, supplementCount);
 }
 
 export function emptyDiscoveryMessage(cityName: string, attempted: readonly string[]): string {

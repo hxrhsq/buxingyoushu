@@ -2,10 +2,10 @@ import { haversineMeters } from "./geo.ts";
 import type { AmapPoi, LatLng, MatchStatus, RouteStart } from "@/lib/types";
 import { isAdministrativeOfficeName, MIN_STOPS } from "./verification.ts";
 
-/** 核心步行聚簇半径（直线 1.8km ≈ 实际步行 2.2~2.5km，适合半日 3~4 站慢逛） */
-export const WALK_CORE_RADIUS_METERS = 1_800;
-/** 次级邻域半径（直线 3.5km，用于中等密度城市寻找最集中的片区） */
-export const WALK_WIDE_RADIUS_METERS = 3_500;
+/** 核心步行聚簇半径（直线 1.4km ≈ 实际步行 1.5~1.7km，对齐适老单段 1.5km 慢游红线） */
+export const WALK_CORE_RADIUS_METERS = 1_400;
+/** 次级邻域半径（直线 2.8km，用于中等密度城市寻找最集中的片区） */
+export const WALK_WIDE_RADIUS_METERS = 2_800;
 /** 自动集合点与任一景点坐标的最小间隔，避免起点与第一站重合导致 0 米步行 */
 const MIN_START_TO_STOP_METERS = 60;
 
@@ -305,21 +305,21 @@ export function pickAutoStartFromAroundPois(
     amapId: chosen.id,
     address: chosen.address,
     position: chosen.position,
-    reason: `该城未预设固定起点：先对飞猪候选做高德核验，自动定位到景点最密集的「${cluster.districtLabel}」（1.8km 核心圈 ${cluster.coreCount} 站），再取核心区附近的公共地标「${chosen.name}」（限${cityName}高德实测坐标）作为推荐集合点。`,
+    reason: `该城未预设固定起点：先对飞猪候选做高德核验，自动定位到景点最密集的「${cluster.districtLabel}」（1.4km 核心圈 ${cluster.coreCount} 站），再取核心区附近的公共地标「${chosen.name}」（限${cityName}高德实测坐标）作为推荐集合点。`,
   };
 }
 
 /**
  * 周边未搜到独立地铁/公园/广场时的纯几何兜底起点：
- * - 若已核验候选 >= 4 个，把聚簇里的第 1 个景点升格为集合点（并从待排景点中移出，避免 0 米自走）；
- * - 若恰好只有 3 个候选，取聚簇几何中心（若与某站过近则微调偏移约 100 米）作为集合点，保留全部 3 站参与路线规划。
+ * - 若核心步行聚簇内已有 >= 4 个景点，把聚簇里的第 1 个景点升格为集合点（并从待排景点中移出，避免 0 米自走）；
+ * - 若核心聚簇内不足 4 站，取聚簇几何中心（若与某站过近则微调偏移约 100 米）作为集合点，保留聚簇内全部站点参与路线规划。
  */
 export function fallbackClusterStart(
   cluster: WalkableCluster,
   candidates: readonly ClusterCandidate[],
   cityName: string,
 ): { start: RouteStart; excludedStopId: string | null } {
-  if (candidates.length > MIN_STOPS) {
+  if (cluster.coreCount > MIN_STOPS) {
     const anchor = cluster.anchor;
     return {
       start: {

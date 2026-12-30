@@ -9,28 +9,28 @@ globalThis.fetch = async () => {
 };
 
 const pool = (ids) => ids.map((flyaiId) => ({ match: { flyaiId } }));
-function leg(minutes) {
+function leg(minutes, distanceMeters = 100) {
   return {
     fromName: "fixture-from", toName: "fixture-to",
     from: { lng: 120, lat: 30 }, to: { lng: 120.01, lat: 30.01 },
-    distanceMeters: 100, durationMinutes: minutes, durationSeconds: minutes * 60,
+    distanceMeters, durationMinutes: minutes, durationSeconds: minutes * 60,
     stepCount: 1, firstInstruction: null, fromCache: true, polyline: [],
     // 故意与路段时长不同，确保求解不用接口耗时来判定预算。
     durationMs: 1,
   };
 }
-function fullLegs(ids, minutes) {
+function fullLegs(ids, minutes, distanceMeters = 100) {
   const legs = new Map();
-  for (const to of ids) legs.set(`__start__->${to}`, leg(minutes));
+  for (const to of ids) legs.set(`__start__->${to}`, leg(minutes, distanceMeters));
   for (const from of ids) {
-    for (const to of ids) if (from !== to) legs.set(`${from}->${to}`, leg(minutes));
+    for (const to of ids) if (from !== to) legs.set(`${from}->${to}`, leg(minutes, distanceMeters));
   }
   return legs;
 }
-function oneChain(minutes) {
-  const legs = new Map(["a", "b", "c"].map((id) => [`__start__->${id}`, leg(minutes)]));
-  legs.set("a->b", leg(minutes));
-  legs.set("b->c", leg(minutes));
+function oneChain(minutes, distanceMeters = 100) {
+  const legs = new Map(["a", "b", "c"].map((id) => [`__start__->${id}`, leg(minutes, distanceMeters)]));
+  legs.set("a->b", leg(minutes, distanceMeters));
+  legs.set("b->c", leg(minutes, distanceMeters));
   return legs;
 }
 const chosenIds = (analysis) => analysis.best?.items.map((item) => item.match.flyaiId) ?? null;
@@ -44,7 +44,10 @@ function check(name, fn) {
 check("只有起点腿且站间全缺段：不误称全部超过240分钟", () => {
   const legs = new Map(["a", "b", "c"].map((id) => [`__start__->${id}`, leg(10)]));
   const result = analyzeVerifiedChains(pool(["a", "b", "c"]), legs);
-  assert.deepEqual(result, { best: null, completeCount: 0, missingLegCount: 6, minCompleteMinutes: null });
+  assert.equal(result.best, null);
+  assert.equal(result.completeCount, 0);
+  assert.equal(result.missingLegCount, 6);
+  assert.equal(result.minCompleteMinutes, null);
   const message = describeVerifiedChainFailure(result, 3);
   assert.match(message, /6 种/);
   assert.match(message, /缺少至少一段/);
@@ -66,7 +69,10 @@ check("所有组合有完整实测段但确实超时：给出最短总时长与�
 
 check("完整超时与缺段混合：分别计数，不断言缺段组合也超时", () => {
   const result = analyzeVerifiedChains(pool(["a", "b", "c"]), oneChain(100));
-  assert.deepEqual(result, { best: null, completeCount: 1, missingLegCount: 5, minCompleteMinutes: 410 });
+  assert.equal(result.best, null);
+  assert.equal(result.completeCount, 1);
+  assert.equal(result.missingLegCount, 5);
+  assert.equal(result.minCompleteMinutes, 410);
   const message = describeVerifiedChainFailure(result, 3);
   assert.match(message, /1 种具备完整实测路段/);
   assert.match(message, /另有 5 种组合缺少可用的实测有向路段，尚无法判断是否满足预算/);
@@ -92,7 +98,7 @@ check("反向实测段不替代缺少的正向段", () => {
   assert.equal(result.missingLegCount, 6);
 });
 
-check("成功排序保持4站优先，即使3站总耗时更短", () => {
+check("满足适老步行红线时，成功排序保持4站优先，即使3站总耗时更短", () => {
   const ids = ["a", "b", "c", "d"];
   const legs = fullLegs(ids, 100);
   for (const key of ["__start__->a", "a->b", "b->c", "c->d"]) legs.set(key, leg(5));
@@ -130,9 +136,49 @@ check("240分钟恰好可行，241分钟仍拒绝，不放宽预算", () => {
   assert.equal(result.minCompleteMinutes, 241);
 });
 
-check("不足3站仍不成线，不把1至2站当作初始核验成功", () => {
-  const result = analyzeVerifiedChains(pool(["a", "b"]), fullLegs(["a", "b"], 1));
-  assert.deepEqual(result, { best: null, completeCount: 0, missingLegCount: 0, minCompleteMinutes: null });
+check("单站仍不成线；仅2个近距离核验点时可组成2站紧凑慢游", () => {
+  const oneStop = analyzeVerifiedChains(pool(["a"]), fullLegs(["a"], 5, 300));
+  assert.equal(oneStop.best, null);
+  const twoStops = analyzeVerifiedChains(pool(["a", "b"]), fullLegs(["a", "b"], 8, 600));
+  assert.deepEqual(chosenIds(twoStops), ["a", "b"]);
+  assert.equal(twoStops.best.totalMinutes, 96);
+});
+
+check("4站含>1.5km超长段时绝不硬凑4站，自动退选满足适老红线的3站紧凑路线", () => {
+  const ids = ["a", "b", "c", "far"];
+  const legs = fullLegs(ids, 35, 2600);
+  legs.set("__start__->a", leg(6, 450));
+  legs.set("a->b", leg(8, 620));
+  legs.set("b->c", leg(9, 710));
+  const result = analyzeVerifiedChains(pool(ids), legs);
+  assert.deepEqual(chosenIds(result), ["a", "b", "c"]);
+});
+
+check("广安场景1：3站内含2.5km长段时自动舍弃远点，降为2站≤1.5km紧凑慢游", () => {
+  const ids = ["donghu", "museum", "far-park"];
+  const legs = fullLegs(ids, 38, 2550);
+  legs.set("__start__->donghu", leg(5, 380));
+  legs.set("donghu->museum", leg(12, 880));
+  const result = analyzeVerifiedChains(pool(ids), legs);
+  assert.deepEqual(chosenIds(result), ["donghu", "museum"]);
+  assert.ok(result.best.legs.every((item) => item.distanceMeters <= 1500));
+});
+
+check("广安场景2：全城景点均相距2.5~3.5km（总时长虽<240分钟）时如实拒绝，绝不硬排7km路线且不误报超240分钟", () => {
+  const ids = ["donghu", "yujiahe", "siyuan"];
+  const legs = fullLegs(ids, 36, 2650);
+  legs.set("__start__->donghu", leg(10, 780));
+  legs.set("donghu->yujiahe", leg(34, 2520));
+  legs.set("yujiahe->siyuan", leg(48, 3521));
+  const result = analyzeVerifiedChains(pool(ids), legs);
+  assert.equal(result.best, null);
+  assert.ok(result.distanceRejectedCount > 0);
+  const message = describeVerifiedChainFailure(result, 3);
+  assert.match(message, /分布较散/);
+  assert.match(message, /单段 ≤ 1500 米/);
+  assert.match(message, /全程纯步行 ≤ 3500 米/);
+  assert.match(message, /2520 米/);
+  assert.doesNotMatch(message, /超过 240 分钟/);
 });
 
 check("分析不修改候选、路段内容或Map", () => {

@@ -25,7 +25,13 @@ import { executableOfficial, resolveNegotiationLayout } from "@/lib/negotiation/
 import { parseCategories } from "@/lib/discovery";
 import { computeRouteProgress } from "@/lib/route-progress";
 import { shouldRenderVerifiedRoutePanel } from "@/lib/verification-view";
-import { HOME_CITIES, cityConfigOf, isPresetCity } from "@/lib/verification";
+import {
+  DEFAULT_MAX_SEGMENT_METERS,
+  DEFAULT_MAX_WALK_METERS,
+  HOME_CITIES,
+  cityConfigOf,
+  isPresetCity,
+} from "@/lib/verification";
 import { HotelCard } from "@/components/HotelCard";
 import {
   DEFAULT_PACE_MULTIPLIER,
@@ -119,6 +125,8 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
   const [skippedStops, setSkippedStops] = useState<{ id: string; name: string }[]>([]);
   const [skippingStopId, setSkippingStopId] = useState<string | null>(null);
   const [skipNotice, setSkipNotice] = useState<string | null>(null);
+  /** 「一口气能走」的单段上限；默认启用适老红线 1500 米，用户在调整页显式点「不限」后才变为 null。 */
+  const [segmentLimitMeters, setSegmentLimitMeters] = useState<number | null>(DEFAULT_MAX_SEGMENT_METERS);
   const preflightFactsId = verifiedRoute.report?.ok ? verifiedRoute.report.facts?.factsId ?? null : null;
   const previousFactsIdRef = useRef<string | null>(null);
   // 只有「已经有一份事实集，又换了一份新的」才作废旧重解与地点条件；首次核验成功不能误清空
@@ -129,6 +137,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
       setPlaceConditions({});
       setSkippedStops([]);
       setSkipNotice(null);
+      setSegmentLimitMeters(DEFAULT_MAX_SEGMENT_METERS);
     }
     previousFactsIdRef.current = preflightFactsId;
   }, [preflightFactsId]);
@@ -136,8 +145,6 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
   // 已经按「这份事实集 + 这个分钟数」重解成功过的记号：「调整」页的面板刚解完会回写 preflightMinutes，
   // 没有这个记号这里会再发一次一模一样的请求。
   const resolvedKeyRef = useRef<string | null>(null);
-  /** 「一口气能走」的上限；null = 没设。评估器要靠它画第二条进度条，必须能触发重渲染。 */
-  const [segmentLimitMeters, setSegmentLimitMeters] = useState<number | null>(null);
   const togglePlaceCondition = (text: string, kind: "must" | "never") => {
     setPlaceConditions((previous) => {
       const next = { ...previous };
@@ -174,10 +181,17 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
     ? `你提到的${placeResolution.unmatched.join("、")}在这座城没找到或没通过核验，没有当成条件。`
     : null;
   useEffect(() => {
-    // 没回答、或答了「不确定」且未调步速时不重解：核验给出的就是标准步速不设上限的最优路线
+    // 没回答、或答了「不确定」且未调步速时不重解：核验给出的就是标准步速且已满足适老红线的最优路线
     if (!preflightFactsId) return;
-    if (typeof preflightMinutes !== "number" && !hasPlaceConditions && paceMultiplier === DEFAULT_PACE_MULTIPLIER) return;
-    const resolvedKey = `${preflightFactsId}|${preflightMinutes}|${stayMinutes}|${paceMultiplier}|${conditionKey}`;
+    if (
+      typeof preflightMinutes !== "number" &&
+      !hasPlaceConditions &&
+      paceMultiplier === DEFAULT_PACE_MULTIPLIER &&
+      segmentLimitMeters === DEFAULT_MAX_SEGMENT_METERS
+    ) {
+      return;
+    }
+    const resolvedKey = `${preflightFactsId}|${preflightMinutes}|${stayMinutes}|${paceMultiplier}|${segmentLimitMeters}|${conditionKey}`;
     if (resolvedKeyRef.current === resolvedKey) return;
     let cancelled = false;
     void (async () => {
@@ -190,7 +204,8 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
             maxTotalMinutes: typeof preflightMinutes === "number" ? preflightMinutes : null,
             stayMinutes,
             paceMultiplier,
-            ...(segmentLimitMeters !== null ? { maxSegmentMeters: segmentLimitMeters } : {}),
+            maxSegmentMeters: segmentLimitMeters,
+            maxWalkMeters: segmentLimitMeters !== null ? DEFAULT_MAX_WALK_METERS : null,
             mustVisit: effectiveMustVisit,
             neverAccept: effectiveNeverAccept,
           }),
@@ -248,14 +263,15 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
           maxTotalMinutes: typeof preflightMinutes === "number" ? preflightMinutes : null,
           stayMinutes,
           paceMultiplier,
-          ...(segmentLimitMeters !== null ? { maxSegmentMeters: segmentLimitMeters } : {}),
+          maxSegmentMeters: segmentLimitMeters,
+          maxWalkMeters: segmentLimitMeters !== null ? DEFAULT_MAX_WALK_METERS : null,
           mustVisit: nextMust,
           neverAccept: nextNever,
         }),
       });
       const body = await response.json();
       if (response.ok && body?.ok === true && body.itinerary) {
-        resolvedKeyRef.current = `${preflightFactsId}|${preflightMinutes}|${stayMinutes}|${paceMultiplier}|${nextConditionKey}`;
+        resolvedKeyRef.current = `${preflightFactsId}|${preflightMinutes}|${stayMinutes}|${paceMultiplier}|${segmentLimitMeters}|${nextConditionKey}`;
         setSkippedStops(nextSkipped);
         setSoloOverride(body.itinerary);
         setSoloRestSpots(body.restSpots ?? null);
@@ -602,13 +618,14 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
                     selectedMinutes={preflightMinutes}
                     selectedStay={stayMinutes}
                     selectedPace={paceMultiplier}
+                    selectedSegment={segmentLimitMeters}
                     mustVisit={effectiveMustVisit}
                     neverAccept={effectiveNeverAccept}
                     onResolved={(itinerary, applied, resolvedRestSpots) => {
                       setSoloOverride(itinerary);
                       if (resolvedRestSpots !== undefined) setSoloRestSpots(resolvedRestSpots);
                       setPreflightNote(null);
-                      resolvedKeyRef.current = `${preflightFactsId}|${applied.maxWalkMinutes}|${applied.stayMinutes}|${applied.paceMultiplier}|${conditionKey}`;
+                      resolvedKeyRef.current = `${preflightFactsId}|${applied.maxWalkMinutes}|${applied.stayMinutes}|${applied.paceMultiplier}|${applied.maxSegmentMeters}|${conditionKey}`;
                       setPreflightMinutes(applied.maxWalkMinutes);
                       setStayMinutes(applied.stayMinutes);
                       setPaceMultiplier(applied.paceMultiplier);
