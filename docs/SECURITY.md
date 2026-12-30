@@ -103,7 +103,8 @@ nginx 样例代理**的暴露面是一样的。控制台侧能收的只有**域�
 | `/_AMapService/*`（rewrite 到 `/amap-proxy/*`，同一个 handler） | 高德 JS 服务配额 | 240 次/分钟 + 256 KB + 第 4 节全部白名单 |
 | `/api/plan`、`/conditions`、`/propose` | 创建本身读已有事实；修改条件与提案缺边时可能补测 | 所需事实完整且有效时不新增调用；1～6 条缺边可能直接补测，超过 6 条须显式批准；单次补测 ≤9 段、每方案 ≤18 段、与 `/api/verify` **共用**步行小时上限；每方案 40 次写/小时；请求体 ≤8 KB |
 | `/api/plan/<id>/explain` | 百炼回合 1 个 | 先过角色凭据与方案有效性（410/401 在花钱之前），再走 `/api/agent` 那套 40 回合/小时上限；同 plan+role+意图在飞行中去重；90s 超时 |
-| `GET /api/verify`、`/api/agent`、`/api/discover`、`/api/map-config`、`/api/plan` | 无 | 只回掩码状态、计数与快照位置（`await connection()` 保证读到本实例真实值），不触发外部调用 |
+| `GET /api/verify`、`/api/discover`、`/api/map-config`、`/api/plan` | 无 | 只回掩码状态、计数与快照位置（`await connection()` 保证读到本实例真实值），不触发外部调用 |
+| `GET /api/agent` | 无 | 只回掩码状态与本地实时计数；上游 Agent profile 成功缓存 5 分钟、失败短缓存 30 秒，并合并并发在途读取，不会随页面轮询逐次打上游 |
 
 滥用面还做了：请求体 ≤ 8 KB（超出 413）、`stopId`/`token` ≤ 64 字符、`interests` 白名单、未知 `stopId` 在花钱之前就拒绝。
 

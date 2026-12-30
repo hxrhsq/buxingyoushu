@@ -730,6 +730,9 @@ export interface AgentServerStatus {
   /** 读取 Agent 配置那一次调用的结果；失败时为 null，不影响对话 */
   profile: AgentProfile | null;
   profileError: string | null;
+  /** 命中成功/失败短缓存或合并在途请求时为 true，不新增上游读取。 */
+  profileFromCache: boolean;
+  profileCacheTtlSeconds: number;
   /** 服务端当前持有的活动会话数（浏览器只拿到票据） */
   activeSessions: number;
   sessionTtlSeconds: number;

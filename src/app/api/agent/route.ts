@@ -30,6 +30,7 @@ const FLUSH_MS = 160;
 /**
  * 服务端状态。cacheComponents 下 GET 会被预渲染，
  * 必须 await connection() 才能每次实时读 env 与调用计数。
+ * 不常变的 Agent profile 使用成功五分钟、失败三十秒缓存，并合并并发在途读取。
  * 返回体里只有脱敏后的 ID 与用量，绝不包含 key 或裸会话对象。
  */
 export async function GET() {
