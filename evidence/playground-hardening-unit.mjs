@@ -45,24 +45,30 @@ check("factsStore 容量提升至 120 且 status 如实报告 maxEntries", () =>
   assert.equal(status.ttlSeconds, 6 * 3600);
 });
 
-check("factsStore 按最近访问 LRU 淘汰，不会踢掉仍在活跃访问的用户", () => {
-  const hotId = "hot-user-fact";
-  const coldId = "cold-user-fact";
-  putFactSet(makeFakeFactSet(hotId));
-  putFactSet(makeFakeFactSet(coldId));
+check("factsStore 按最近访问 LRU 淘汰，同一毫秒也不会踢掉活跃访问用户", () => {
+  const realDateNow = Date.now;
+  const frozenNow = realDateNow();
+  Date.now = () => frozenNow;
+  try {
+    const hotId = "hot-user-fact";
+    const coldId = "cold-user-fact";
+    putFactSet(makeFakeFactSet(hotId));
+    putFactSet(makeFakeFactSet(coldId));
 
-  // 塞满剩余槽位直到触发淘汰，期间保持 hotId 为最近访问
-  const fillCount = MAX_FACT_SETS;
-  for (let i = 0; i < fillCount; i += 1) {
-    if (i === Math.floor(fillCount / 2)) {
-      // 刷新 hotId 的 lastAccessedAt
-      assert.ok(getFactSet(hotId) !== null);
+    // 所有读写都落在同一毫秒，单调访问序号仍必须保证严格 LRU 顺序。
+    const fillCount = MAX_FACT_SETS;
+    for (let i = 0; i < fillCount; i += 1) {
+      if (i === Math.floor(fillCount / 2)) {
+        assert.ok(getFactSet(hotId) !== null);
+      }
+      putFactSet(makeFakeFactSet(`filler-${i}`));
     }
-    putFactSet(makeFakeFactSet(`filler-${i}`));
-  }
 
-  assert.ok(getFactSet(hotId) !== null, "活跃访问的 hotId 不应被淘汰");
-  assert.equal(getFactSet(coldId), null, "长期未访问的 coldId 应优先被 LRU 淘汰");
+    assert.ok(getFactSet(hotId) !== null, "活跃访问的 hotId 不应被淘汰");
+    assert.equal(getFactSet(coldId), null, "长期未访问的 coldId 应优先被 LRU 淘汰");
+  } finally {
+    Date.now = realDateNow;
+  }
 });
 
 check("超过 6 小时的旧事实集恢复后立即判定过期，绝不悄悄续期", () => {

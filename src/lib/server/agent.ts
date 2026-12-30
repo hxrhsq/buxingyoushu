@@ -1005,16 +1005,46 @@ function message(caught: unknown): string {
   return caught instanceof Error ? caught.message : String(caught);
 }
 
+type AgentProfileResult = Awaited<ReturnType<typeof fetchAgentProfile>>;
+const AGENT_PROFILE_CACHE_TTL_MS = 5 * 60 * 1000;
+const AGENT_PROFILE_ERROR_CACHE_TTL_MS = 30 * 1000;
+let agentProfileCache: { key: string; at: number; result: AgentProfileResult } | null = null;
+let agentProfileInflight: { key: string; task: Promise<AgentProfileResult> } | null = null;
+
+async function cachedAgentProfile(config: BailianConfig): Promise<{ result: AgentProfileResult; fromCache: boolean }> {
+  const key = `${config.baseUrl}|${config.agentId}`;
+  const now = Date.now();
+  if (agentProfileCache?.key === key) {
+    const ttl = agentProfileCache.result.ok ? AGENT_PROFILE_CACHE_TTL_MS : AGENT_PROFILE_ERROR_CACHE_TTL_MS;
+    if (now - agentProfileCache.at < ttl) return { result: agentProfileCache.result, fromCache: true };
+  }
+  if (agentProfileInflight?.key === key) {
+    return { result: await agentProfileInflight.task, fromCache: true };
+  }
+
+  const task = fetchAgentProfile(config);
+  agentProfileInflight = { key, task };
+  try {
+    const result = await task;
+    agentProfileCache = { key, at: Date.now(), result };
+    return { result, fromCache: false };
+  } finally {
+    if (agentProfileInflight?.task === task) agentProfileInflight = null;
+  }
+}
+
 export async function agentServerStatus(): Promise<AgentServerStatus> {
   const config = readBailianConfig();
   const counters = bailianCounters();
   let profile: AgentProfile | null = null;
   let profileError: string | null = null;
+  let profileFromCache = false;
 
   if (config) {
-    const fetched = await fetchAgentProfile(config);
-    profile = fetched.profile;
-    profileError = fetched.error;
+    const fetched = await cachedAgentProfile(config);
+    profile = fetched.result.profile;
+    profileError = fetched.result.error;
+    profileFromCache = fetched.fromCache;
   }
 
   return {
@@ -1028,6 +1058,8 @@ export async function agentServerStatus(): Promise<AgentServerStatus> {
     environmentIdMasked: config ? maskId(config.environmentId) : null,
     profile,
     profileError,
+    profileFromCache,
+    profileCacheTtlSeconds: AGENT_PROFILE_CACHE_TTL_MS / 1000,
     activeSessions: sessions.size,
     sessionTtlSeconds: SESSION_TTL_MS / 1000,
     turnTimeoutSeconds: EXPLORE_TIMEOUT_MS / 1000,

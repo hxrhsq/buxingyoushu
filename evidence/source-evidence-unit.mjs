@@ -70,6 +70,16 @@ check("缓存复用不改原采集时间（凭证 cacheHit 翻转，items 原样
   assert.equal(reused.items[0].collectedAt, PROOF.invokedAt);
   assert.equal(reused.proof.cacheHit, true);
 });
+check("结构化解析状态区分正常、确认空、字段异常和响应异常", () => {
+  assert.equal(parsePoiPayload("文创街区", payload([{ name: "有效地点" }]), PROOF).status, "ok");
+  assert.equal(parsePoiPayload("文创街区", payload([]), PROOF).status, "empty");
+  const invalidFields = parsePoiPayload("文创街区", payload([{ id: "no-name" }]), PROOF);
+  assert.equal(invalidFields.status, "error");
+  assert.match(invalidFields.error, /停止自动补查/);
+  assert.equal(parsePoiPayload("文创街区", JSON.stringify({ status: 0, data: {} }), PROOF).status, "error");
+  assert.equal(parsePoiPayload("文创街区", "not-json", PROOF).status, "error");
+  assert.equal(parsePoiPayload("文创街区", JSON.stringify({ status: 429 }), PROOF).status, "error");
+});
 
 /* ── auditStopSources：行程对回本次候选集合 ──────────────────────── */
 function makeItinerary(stops) {

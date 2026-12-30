@@ -62,6 +62,7 @@ import {
   type VerifiedChain,
 } from "@/lib/verified-chain";
 import type { FlyAiPoiCategory } from "@/lib/discovery";
+import { emptyDiscoveryMessage, nextDiscoveryFallbackCategory, shouldSupplementDiscovery, summarizeDiscovery } from "@/lib/discovery";
 
 if (typeof window !== "undefined") {
   throw new Error("lib/server/verify 只能在 Next.js 服务端加载。");
@@ -149,6 +150,42 @@ async function runPipeline(
   startKeyword: string,
   explicitStart: boolean,
 ): Promise<VerifyReport> {
+  const activeCategories = [...categories];
+  let supplemented = false;
+
+  while (true) {
+    // 前序类别命中 discoverCity 缓存（包括短时空结果缓存），只新增尚未查过的类别。
+    const attempt = await runPipelineOnce(cityName, activeCategories, startKeyword, explicitStart);
+    const report: VerifyReport = { ...attempt, requestedCategories: [...categories] };
+    const next = nextDiscoveryFallbackCategory(activeCategories);
+    const canSupplement = shouldSupplementDiscovery(report);
+    if (!next || !canSupplement) {
+      if (!next && canSupplement && report.discovery?.status === "empty") {
+        return { ...report, error: emptyDiscoveryMessage(cityName, activeCategories), insufficiency: null };
+      }
+      if (!supplemented || report.ok) return report;
+      const note = `本次自动补查涉及类别：${activeCategories.join("、")}。`;
+      return {
+        ...report,
+        error: report.error ? `${report.error}（${note}）` : null,
+        insufficiency: report.insufficiency ? `${report.insufficiency}（${note}）` : null,
+      };
+    }
+
+    console.info(
+      `[verify] ${cityName} 按「${activeCategories.join("、")}」未形成路线，自动补查「${next}」。`,
+    );
+    activeCategories.push(next);
+    supplemented = true;
+  }
+}
+
+async function runPipelineOnce(
+  cityName: string,
+  categories: FlyAiPoiCategory[],
+  startKeyword: string,
+  explicitStart: boolean,
+): Promise<VerifyReport> {
   const generatedAt = new Date().toISOString();
   const log: AmapCallLogEntry[] = [];
   const flyaiProofs: FlyAiCallProof[] = [];
@@ -176,17 +213,42 @@ async function runPipeline(
   for (const result of batch.results) {
     if (result.proof) flyaiProofs.push(result.proof);
   }
+  const discovered = dedupeByName(batch.results.flatMap((result) => result.items));
   if (!batch.ok) {
-    return fail(base, log, flyaiProofs, `飞猪候选获取失败，无法核验：${batch.error ?? "未知错误"}`);
+    return {
+      ...fail(base, log, flyaiProofs, `飞猪候选获取失败，无法核验：${batch.error ?? "未知错误"}`),
+      discovery: summarizeDiscovery(batch, discovered.length, discovered.length),
+    };
   }
 
-  const discovered = dedupeByName(batch.results.flatMap((result) => result.items));
   // 行政办公点（居委会一类）在花高德调用之前剔掉；理由后面记进拒绝清单，不静默吞掉
   const officeRejected = discovered.filter((item) => isAdministrativeOfficeName(item.name));
   const candidates = discovered.filter((item) => !isAdministrativeOfficeName(item.name));
   const candidateCount = discovered.length;
-  if (!candidates.length) {
-    return fail(base, log, flyaiProofs, "飞猪返回了成功状态但没有任何候选地点。");
+  const discovery = summarizeDiscovery(batch, candidateCount, candidates.length, MIN_STOPS);
+  if (candidates.length < MIN_STOPS) {
+    return {
+      ...base,
+      ok: false,
+      error: null,
+      discovery,
+      candidateCount,
+      datum: { probes: [], flyaiDatum: null, reason: "有效候选不足 3 个，尚未消耗高德核验调用" },
+      start: null,
+      matches: [],
+      matchedCount: 0,
+      suspiciousCount: 0,
+      unverifiedCount: 0,
+      routableCount: 0,
+      itinerary: null,
+      insufficiency: `当前类别只有 ${candidates.length} 个有效候选，少于组成一条行程所需的 ${MIN_STOPS} 个；将在上游响应正常时尝试补查其它慢游类别。`,
+      rejections: officeRejected.map((item) => ({
+        name: item.name,
+        reason: "名字是行政办公点（居委会/村委会一类），不适合作为步行终点；未消耗高德调用",
+      })),
+      amap: usage(log),
+      flyaiProofs,
+    };
   }
 
   /* 2. 起点：
@@ -483,7 +545,7 @@ async function runPipeline(
   const itinerary = sourceAudit.itinerary;
 
   /* 沿途无障碍洗手间：整趟只查一次 place/text（types=200303），命中缓存为 0 新增。
-     失败不阻断核验本身，只是这块如实写查不到。 */
+     失败不阻断核验本身，但状态必须标为 failed，不能写成确认没查到。 */
   const toilets = await lookupToilets(
     cityName,
     [
@@ -514,6 +576,8 @@ async function runPipeline(
     legs: measuredLegs,
     failedKeys: failedPairKeys,
     restPool: restResult.pool,
+    restStatus: restResult.lookup.status,
+    restErrors: restResult.lookup.errors,
   });
 
   return {

@@ -28,7 +28,7 @@ const RATE_LIMIT_BACKOFF_MS = [600, 1500, 3000];
 
 /** POI 与步行路径都很稳定，6 小时缓存足以让重复点击零成本。 */
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-/** 小时闸只作防抖；日闸才是额度兜底，双保险都碰不到官方 5000 次/天的天花板。 */
+/** 小时/日闸都按真实 HTTP attempt 计数，包含 10021 退避后的重试。 */
 const PLACE_HOURLY_CAP = 120;
 const WALKING_HOURLY_CAP = 200;
 const PLACE_DAILY_CAP = 200;
@@ -200,20 +200,40 @@ interface RawResponse {
   error: string | null;
 }
 
+type AmapRequestKind = "place" | "walking";
+
+/** 每次真实 HTTP attempt 前先占位；同步检查并写入，并发逻辑请求也不能一起越过硬闸。 */
+function reserveRequestStamp(kind: AmapRequestKind): string | null {
+  const stamps = kind === "place" ? placeStamps : walkingStamps;
+  const hourlyCap = kind === "place" ? PLACE_HOURLY_CAP : WALKING_HOURLY_CAP;
+  const dailyCap = kind === "place" ? PLACE_DAILY_CAP : WALKING_DAILY_CAP;
+  const label = kind === "place" ? "POI 搜索" : "步行路径规划";
+  pruneStamps(stamps);
+  if (countWithin(stamps, DAY_MS) >= dailyCap) return `本日${label} HTTP 请求已达上限（${dailyCap} 次），已拒绝新调用或重试。`;
+  if (countWithin(stamps, HOUR_MS) >= hourlyCap) return `本小时${label} HTTP 请求已达上限（${hourlyCap} 次），已拒绝新调用或重试。`;
+  stamps.push(Date.now());
+  return null;
+}
+
 async function request(
+  kind: AmapRequestKind,
   path: string,
   params: Record<string, string | number | boolean>,
   key: string,
 ): Promise<RawResponse & { retries: number }> {
   let last: RawResponse = { ok: false, envelope: null, httpStatus: null, error: "未发起请求" };
+  let httpAttempts = 0;
   for (let attempt = 0; ; attempt += 1) {
+    const quotaError = reserveRequestStamp(kind);
+    if (quotaError) return { ...last, ok: false, error: quotaError, retries: Math.max(0, httpAttempts - 1) };
     last = await schedule(() => fetchOnce(path, params, key));
+    httpAttempts += 1;
     // 10021 是「每秒请求数超限」，属于可恢复的瞬时限流，退避后重试；
     // 日配额超限(10003)之类的硬失败不重试，直接如实上报。
     if (last.ok || last.envelope?.infocode !== RATE_LIMIT_INFOCODE) {
-      return { ...last, retries: attempt };
+      return { ...last, retries: httpAttempts - 1 };
     }
-    if (attempt >= RATE_LIMIT_BACKOFF_MS.length) return { ...last, retries: attempt };
+    if (attempt >= RATE_LIMIT_BACKOFF_MS.length) return { ...last, retries: httpAttempts - 1 };
     await sleep(RATE_LIMIT_BACKOFF_MS[attempt]);
   }
 }
@@ -390,21 +410,8 @@ async function runPlaceRequest(
     return { ok: false, data: null, error: entry.error, entry };
   }
 
-  pruneStamps(placeStamps);
-  if (countWithin(placeStamps, DAY_MS) >= PLACE_DAILY_CAP) {
-    entry.error = `本日 POI 搜索已达上限（${PLACE_DAILY_CAP} 次），已拒绝新调用。`;
-    failedCalls += 1;
-    return { ok: false, data: null, error: entry.error, entry };
-  }
-  if (countWithin(placeStamps, HOUR_MS) >= PLACE_HOURLY_CAP) {
-    entry.error = `本小时 POI 搜索已达上限（${PLACE_HOURLY_CAP} 次），已拒绝新调用。`;
-    failedCalls += 1;
-    return { ok: false, data: null, error: entry.error, entry };
-  }
-
-  placeStamps.push(Date.now());
   const started = Date.now();
-  const result = await request(path, params, key);
+  const result = await request("place", path, params, key);
   entry.durationMs = Date.now() - started;
   entry.retries = result.retries;
   entry.httpStatus = result.httpStatus;
@@ -505,21 +512,8 @@ async function runWalking(
     return { ok: false, data: null, error: entry.error, entry };
   }
 
-  pruneStamps(walkingStamps);
-  if (countWithin(walkingStamps, DAY_MS) >= WALKING_DAILY_CAP) {
-    entry.error = `本日步行路径规划已达上限（${WALKING_DAILY_CAP} 次），已拒绝新调用。`;
-    failedCalls += 1;
-    return { ok: false, data: null, error: entry.error, entry };
-  }
-  if (countWithin(walkingStamps, HOUR_MS) >= WALKING_HOURLY_CAP) {
-    entry.error = `本小时步行路径规划已达上限（${WALKING_HOURLY_CAP} 次），已拒绝新调用。`;
-    failedCalls += 1;
-    return { ok: false, data: null, error: entry.error, entry };
-  }
-
-  walkingStamps.push(Date.now());
   const started = Date.now();
-  const result = await request("/v5/direction/walking", params, key);
+  const result = await request("walking", "/v5/direction/walking", params, key);
   entry.durationMs = Date.now() - started;
   entry.retries = result.retries;
   entry.httpStatus = result.httpStatus;

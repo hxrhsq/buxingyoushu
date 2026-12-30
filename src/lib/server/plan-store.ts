@@ -60,6 +60,17 @@ interface PlanRecord {
 }
 
 const plans = new Map<string, PlanRecord>();
+/** 只串行化“快照写入＋内存提交”；耗时补测仍在各自草稿上并行。 */
+let planWriteTail: Promise<unknown> = Promise.resolve();
+
+function enqueuePlanWrite<T>(task: () => Promise<T>): Promise<T> {
+  const run = planWriteTail.then(task, task);
+  planWriteTail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
 
 /**
  * 首次被碰到时从磁盘快照恢复一次。
@@ -98,21 +109,23 @@ function recordOf(planId: string): PlanRecord | null {
   return plans.get(planId) ?? null;
 }
 
-function collectPlans(): PersistedPlan[] {
+function collectPlans(override?: { planId: string; state: PlanState; facts: FactSet }): PersistedPlan[] {
   ensureRestored();
   return [...plans.entries()].map(([planId, record]) => ({
     planId,
-    state: record.state,
-    facts: record.facts,
+    state: override?.planId === planId ? override.state : record.state,
+    facts: override?.planId === planId ? override.facts : record.facts,
     tokenHashes: record.tokenHashes,
     createdAt: record.createdAt,
   }));
 }
 
-/** 把当前协商状态原子落盘。关键状态必须写成功才对用户说「好了」。 */
+/** 普通保存与草稿提交共用写入队列，防止旧捕获值后写覆盖新版本。 */
 export async function persistPlansNow(): Promise<SaveResult> {
-  ensureRestored();
-  return persistSnapshot(collectPlans());
+  return enqueuePlanWrite(() => {
+    ensureRestored();
+    return persistSnapshot(collectPlans());
+  });
 }
 
 function prunePlans(): void {
@@ -371,9 +384,7 @@ function factsSummaryOfStore(facts: FactSet): FactSummary {
   };
 }
 
-async function applyPlanMutation(planId: string, mutation: PlanMutation): Promise<MutationResult> {
-  const record = recordOf(planId);
-  if (!record) return { code: "plan-dead", message: "方案已失效（服务重启或超出保留期）。", revision: null, solve: null, diff: null, missingEdges: [] };
+async function applyPlanMutation(record: PlanRecord, mutation: PlanMutation): Promise<MutationResult> {
   const now = new Date();
   refreshBudgetWindow(record.state);
 
@@ -416,21 +427,40 @@ async function applyPlanMutation(planId: string, mutation: PlanMutation): Promis
   });
 }
 
+function planDeadResult(): MutationResult {
+  return { code: "plan-dead", message: "方案已失效（服务重启或超出保留期）。", revision: null, solve: null, diff: null, missingEdges: [] };
+}
+
 /**
- * 所有会改状态的动作都从这里出去：先改内存，再原子落盘。
- * 落盘失败时不能对用户说「已生效」——条件、确认、撤销这几步都要求先保存成功。
+ * 每次修改先应用到克隆草稿；只有包含该草稿的快照写成功，才提交内存与事实库。
+ * 保存失败时原状态完全不变，角色确认、撤销、报价与补测账本都不会出现半提交。
  */
 export async function runPlanMutation(planId: string, mutation: PlanMutation): Promise<MutationResult> {
-  const result = await applyPlanMutation(planId, mutation);
-  const saved = await persistPlansNow();
-  if (!saved.ok && result.code === "ok") {
-    return {
-      ...result,
-      code: "persist-failed",
-      message: `状态已经在内存里改掉了，但快照没能写入（${saved.error}）。这一步不能算已保存，请重试。`,
-    };
-  }
-  return result;
+  const record = recordOf(planId);
+  if (!record) return planDeadResult();
+  const draft: PlanRecord = {
+    ...record,
+    state: structuredClone(record.state),
+    facts: structuredClone(record.facts),
+  };
+  const result = await applyPlanMutation(draft, mutation);
+
+  return enqueuePlanWrite(async () => {
+    // 耗时补测期间方案可能被容量/TTL 清理，不能借草稿提交把它复活。
+    if (plans.get(planId) !== record) return planDeadResult();
+    const saved = await persistSnapshot(collectPlans({ planId, state: draft.state, facts: draft.facts }));
+    if (!saved.ok) {
+      return {
+        ...result,
+        code: "persist-failed",
+        message: `快照没能写入（${saved.error}）。本次修改没有提交，内存与磁盘仍保持原版本；已发生的外部请求可能仍计入全局额度。请按当前版本重试。`,
+      };
+    }
+    record.state = draft.state;
+    record.facts = draft.facts;
+    restoreFactSet(record.facts);
+    return result;
+  });
 }
 
 /** 事实集可能比 plan 先过期；这里给出可读的失效原因，不静默重建。 */

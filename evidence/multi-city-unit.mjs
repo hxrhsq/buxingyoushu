@@ -15,7 +15,16 @@ import {
   findWalkableCluster,
   pickAutoStartFromAroundPois,
 } from "../src/lib/city-auto-start.ts";
-import { pickCity, SUPPORTED_CITIES } from "../src/lib/discovery.ts";
+import {
+  DISCOVER_CHOICE_CATEGORIES,
+  emptyDiscoveryMessage,
+  FLYAI_POI_CATEGORIES,
+  nextDiscoveryFallbackCategory,
+  pickCity,
+  shouldSupplementDiscovery,
+  summarizeDiscovery,
+  SUPPORTED_CITIES,
+} from "../src/lib/discovery.ts";
 import { haversineMeters } from "../src/lib/geo.ts";
 import {
   cityConfigOf,
@@ -168,6 +177,59 @@ check("pickAutoStartFromAroundPois 优先选地铁/公园集合点并保持 >=60
   assert.ok(cluster4);
   const fb4 = fallbackClusterStart(cluster4, candidates4, "成都");
   assert.equal(fb4.excludedStopId, cluster4.anchor.id);
+});
+
+check("九类白名单分层：界面仍三类，六个慢游兜底层不含高刺激类别", () => {
+  assert.equal(FLYAI_POI_CATEGORIES.length, 9);
+  assert.deepEqual(DISCOVER_CHOICE_CATEGORIES, ["自然风光", "文创街区", "城市观光"]);
+  for (const category of ["公园乐园", "博物馆", "园林花园", "宗教场所", "地标建筑", "历史古迹"]) {
+    assert.ok(FLYAI_POI_CATEGORIES.includes(category));
+    assert.ok(!DISCOVER_CHOICE_CATEGORIES.includes(category));
+  }
+  for (const excluded of ["主题乐园", "水上乐园", "市集", "户外活动", "酒吧街", "夜市"]) {
+    assert.ok(!FLYAI_POI_CATEGORIES.includes(excluded));
+  }
+});
+
+check("默认两类为空后优先公园和博物馆，不足 3 条才继续补查", () => {
+  const initial = ["自然风光", "文创街区"];
+  assert.equal(nextDiscoveryFallbackCategory(initial), "公园乐园");
+  assert.equal(nextDiscoveryFallbackCategory([...initial, "公园乐园"]), "博物馆");
+  assert.equal(nextDiscoveryFallbackCategory(FLYAI_POI_CATEGORIES), null);
+});
+
+check("候选摘要区分空、不足、足够和上游异常", () => {
+  const batch = (statuses) => ({ results: statuses.map((status) => ({ status })) });
+  assert.deepEqual(summarizeDiscovery(batch(["empty", "empty"]), 0, 0), {
+    status: "empty", candidateCount: 0, usableCandidateCount: 0,
+  });
+  assert.equal(summarizeDiscovery(batch(["ok", "empty"]), 1, 1).status, "insufficient");
+  assert.equal(summarizeDiscovery(batch(["ok"]), 3, 2).status, "insufficient");
+  assert.equal(summarizeDiscovery(batch(["ok", "empty"]), 3, 3).status, "ready");
+  assert.equal(summarizeDiscovery(batch(["ok", "error"]), 1, 1).status, "unavailable");
+  assert.equal(summarizeDiscovery(batch(["ok", "error"]), 3, 3).status, "ready", "已有足够候选时部分类别故障不阻断路线");
+});
+
+check("自动补查只处理确认不足 3 条，字段/上游故障和路线失败不扩大调用", () => {
+  const report = (status, overrides = {}) => ({
+    ok: false,
+    discovery: { status, candidateCount: status === "empty" ? 0 : 1, usableCandidateCount: status === "empty" ? 0 : 1 },
+    ...overrides,
+  });
+
+  assert.equal(shouldSupplementDiscovery(report("empty")), true, "确认空候选应补查");
+  assert.equal(shouldSupplementDiscovery(report("insufficient")), true, "1–2 条有效候选应继续补查");
+  assert.equal(shouldSupplementDiscovery(report("ready")), false, "达到 3 条即停止");
+  assert.equal(shouldSupplementDiscovery(report("unavailable")), false, "字段或上游异常立即停止");
+  assert.equal(shouldSupplementDiscovery(report("empty", { ok: true })), false, "已成功就停止");
+  assert.equal(shouldSupplementDiscovery({ ok: false, error: "高德整体故障" }), false, "进入高德后的路线失败不扩类");
+});
+
+check("九类均为空时返回面向用户的明确提示，不罗列九条 CLI 错误", () => {
+  const message = emptyDiscoveryMessage("测试城", FLYAI_POI_CATEGORIES);
+  assert.ok(message.includes("暂时没有查到测试城适合慢游的可用景点"));
+  assert.ok(message.includes("公园乐园"));
+  assert.ok(message.includes("稍后重试"));
 });
 
 console.log(`ALL ${passed} multi-city checks passed.`);

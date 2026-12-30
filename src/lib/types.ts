@@ -117,8 +117,12 @@ export interface FlyAiCallProof {
   cacheHit: boolean;
 }
 
+export type DiscoverCategoryStatus = "ok" | "empty" | "error";
+
 export interface DiscoverCategoryResult {
   category: string;
+  /** 结构化状态：只有 empty 允许触发自动补查，字段异常与上游故障均为 error。 */
+  status: DiscoverCategoryStatus;
   items: DiscoveredPoi[];
   /** null 表示该类别调用成功且有数据 */
   error: string | null;
@@ -136,6 +140,16 @@ export interface DiscoverBatch {
   ok: boolean;
   error: string | null;
   results: DiscoverCategoryResult[];
+}
+
+export type DiscoveryDecisionStatus = "empty" | "insufficient" | "ready" | "unavailable";
+
+export interface DiscoverySummary {
+  status: DiscoveryDecisionStatus;
+  /** 同名去重后的候选数，包含随后被行政办公点规则排除的条目。 */
+  candidateCount: number;
+  /** 剔除行政办公点后的可用候选数。 */
+  usableCandidateCount: number;
 }
 
 /* ── 第三阶段：高德地理验证与四小时路线可行性校验 ───────────────────── */
@@ -375,8 +389,13 @@ export interface NearestToilet {
   amapId: string;
 }
 
+export type AuxiliaryLookupStatus = "ok" | "empty" | "partial" | "failed";
+
 export interface ToiletLookup {
   cityName: string;
+  /** 旧快照可能缺省；新请求明确区分查询成功、确认空、部分失败与全部失败。 */
+  status?: AuxiliaryLookupStatus;
+  errors?: string[];
   /** 本次高德一共返回多少条该类 POI */
   found: number;
   nearest: NearestToilet[];
@@ -432,6 +451,9 @@ export interface LegRestSpot {
 
 export interface RestSpotLookup {
   cityName: string;
+  /** 旧快照可能缺省；partial 表示仍有可用候选，但覆盖并不完整。 */
+  status?: AuxiliaryLookupStatus;
+  errors?: string[];
   /** 本次去重后的休息点候选总数 */
   found: number;
   /** 按站点聚合的周边休息点（MVP） */
@@ -450,8 +472,12 @@ export interface VerifyReport {
   generatedAt: string;
   ok: boolean;
   error: string | null;
-  /** 飞猪候选来自哪些类别 */
+  /** 飞猪候选来自哪些类别（含服务端自动补查） */
   categories: string[];
+  /** 用户本次明确请求的类别；用于区分自动补查与生成后手动改选 */
+  requestedCategories?: string[];
+  /** 候选阶段失败时的结构化补查依据；成功或进入高德后的失败可为空。 */
+  discovery?: DiscoverySummary;
   candidateCount: number;
   datum: DatumConclusion;
   start: RouteStart | null;
@@ -712,6 +738,9 @@ export interface AgentServerStatus {
   /** 读取 Agent 配置那一次调用的结果；失败时为 null，不影响对话 */
   profile: AgentProfile | null;
   profileError: string | null;
+  /** 命中成功/失败短缓存或合并在途请求时为 true，不新增上游读取。 */
+  profileFromCache: boolean;
+  profileCacheTtlSeconds: number;
   /** 服务端当前持有的活动会话数（浏览器只拿到票据） */
   activeSessions: number;
   sessionTtlSeconds: number;

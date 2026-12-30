@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { buildElderSpeechSegments, formatElderShareText } from "@/lib/elder-export";
+import { AuxiliaryLookupNotices } from "@/components/AuxiliaryLookupNotices";
 import { amapWalkNavUrl } from "@/lib/geo";
 import { computeReturnStraightLineMeters } from "@/lib/route-progress";
 import type { RestSpotLookup, ToiletLookup, VerifiedItinerary } from "@/lib/types";
@@ -347,6 +348,8 @@ export function ElderView({
                 </div>
               )}
             </div>
+
+            <AuxiliaryLookupNotices toilets={toilets} restSpots={restSpots} large />
 
             {/* 逐站：地名 + 到下一站多远 + 厕所在哪 + 哪能歇 + 一键高德步行导航 */}
             <ol className="mt-6 space-y-5">

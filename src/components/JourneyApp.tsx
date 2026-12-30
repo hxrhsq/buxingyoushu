@@ -24,6 +24,7 @@ import type { MapFeature, MapRouteLine } from "@/components/map/types";
 import { executableOfficial, resolveNegotiationLayout } from "@/lib/negotiation/official-view";
 import { parseCategories } from "@/lib/discovery";
 import { computeRouteProgress } from "@/lib/route-progress";
+import { shouldRenderVerifiedRoutePanel } from "@/lib/verification-view";
 import { HOME_CITIES, cityConfigOf, isPresetCity } from "@/lib/verification";
 import { HotelCard } from "@/components/HotelCard";
 import {
@@ -105,6 +106,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
     agentItinerary: agent.activeItinerary,
     planPage,
   });
+  const showVerifiedFeedback = shouldRenderVerifiedRoutePanel(hasRoute, verifiedRoute);
 
   /**
    * 出门前定的那条线，用在「核验刚成功」这一刻：拿事实层免费重解一次，
@@ -529,7 +531,7 @@ export function JourneyApp({ city, onCityChange }: { city: string; onCityChange:
             ) : null}
 
             {/* ── 行程页：看路线 ───────────────────────────────── */}
-            {hasRoute && planPage === "route" && !jointBlocked && (
+            {showVerifiedFeedback && planPage === "route" && !jointBlocked && (
               <>
                 {placeNote && (
                   <p className="rounded-xl bg-amber-500/5 px-3 py-2 text-[11px] leading-relaxed text-ink-700 ring-1 ring-amber-500/25">

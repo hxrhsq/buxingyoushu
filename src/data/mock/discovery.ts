@@ -35,6 +35,7 @@ export function createMockDiscoverBatch(
 ): DiscoverBatch {
   const results: DiscoverCategoryResult[] = categories.map((category) => ({
     category,
+    status: "ok",
     items: MOCK_DISCOVERED_POIS,
     error: null,
     proof: null,

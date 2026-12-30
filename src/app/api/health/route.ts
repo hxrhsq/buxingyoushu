@@ -1,32 +1,19 @@
 import { connection } from "next/server";
-import { mapJsConfig } from "@/lib/server/amap-js";
-import { readAmapKey } from "@/lib/server/amap";
-import { missingBailianVars } from "@/lib/server/bailian";
 import { factsStoreStatus } from "@/lib/server/facts";
 
 /**
- * 容器与 PlayGround 部署健康检查接口。
- * 只返回布尔就绪态与运行指标，绝不暴露任何密钥或脱敏前后缀。
+ * Liveness：只证明当前进程能响应，不检查上游，也不宣称业务就绪。
+ * 部署 readiness 请使用 /api/health/ready。
  */
 export async function GET() {
   await connection();
-  const jsConfig = mapJsConfig();
-  const missingBailian = missingBailianVars();
-  const facts = factsStoreStatus();
-
   return Response.json({
     ok: true,
     status: "ok",
+    check: "liveness",
     pid: process.pid,
     uptimeSeconds: Math.round(process.uptime()),
     serverTime: new Date().toISOString(),
-    env: {
-      amapWebKey: Boolean(readAmapKey()),
-      amapJsReady: jsConfig.ready,
-      flyaiKey: Boolean(process.env.FLYAI_API_KEY?.trim()),
-      bailianReady: missingBailian.length === 0,
-      missingBailianCount: missingBailian.length,
-    },
-    facts,
+    facts: factsStoreStatus(),
   });
 }

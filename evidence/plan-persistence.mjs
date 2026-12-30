@@ -93,6 +93,31 @@ async function runPhase(phase) {
     say("写入阶段：双方确认同一版本", confirmed.code === "ok", { code: confirmed.code });
   }
 
+  if (phase === "write-failure") {
+    const handoff = JSON.parse(fs.readFileSync(HANDOFF, "utf8"));
+    const beforeRaw = fs.readFileSync(SNAPSHOT, "utf8");
+    const before = store.planSnapshot(handoff.planId, "A");
+    const blockedTarget = path.join(TMP, "snapshot-target-is-a-directory");
+    fs.mkdirSync(blockedTarget, { recursive: true });
+    process.env.PLAN_SNAPSHOT_FILE = blockedTarget;
+    try {
+      const result = await store.runPlanMutation(handoff.planId, { kind: "revoke", role: "A" });
+      const asA = store.identifyRole(handoff.planId, handoff.tokens.A);
+      const after = store.planSnapshot(handoff.planId, "A");
+      say("快照写失败返回 persist-failed", result.code === "persist-failed", result.code);
+      say("失败文案明确本次没有提交", /没有提交|保持原版本/.test(result.message), result.message);
+      say("撤销失败后角色链接没有提前失效", asA.role === "A", asA);
+      say("撤销失败后内存仍保持原撤销状态与正式版本",
+        after?.revoked === false && after?.officialRevision === before?.officialRevision,
+        { before: before?.officialRevision, after: after?.officialRevision, revoked: after?.revoked });
+      say("撤销失败后正式执行入口仍读原版本",
+        store.planExecutionJourney(handoff.planId)?.officialRevision === before?.officialRevision);
+      say("失败快照没有改动磁盘原文件", fs.readFileSync(SNAPSHOT, "utf8") === beforeRaw);
+    } finally {
+      process.env.PLAN_SNAPSHOT_FILE = SNAPSHOT;
+    }
+  }
+
   if (phase === "read") {
     const handoff = JSON.parse(fs.readFileSync(HANDOFF, "utf8"));
     const asA = store.identifyRole(handoff.planId, handoff.tokens.A);
@@ -195,7 +220,7 @@ async function runPhase(phase) {
 /* ── 主进程：按顺序起子进程并汇总 ───────────────────────────────── */
 
 async function orchestrate() {
-  const phases = ["write", "read", "poll-expiry", "stale-write", "stale-read", "corrupt", "corrupt-read"];
+  const phases = ["write", "write-failure", "read", "poll-expiry", "stale-write", "stale-read", "corrupt", "corrupt-read"];
   for (const phase of phases) {
     const child = spawnSync(
       process.execPath,

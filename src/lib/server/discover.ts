@@ -15,6 +15,8 @@ if (typeof window !== "undefined") {
 
 /** 命中缓存就不发真实请求：同一城市+类别 2 小时内只花一次钱。 */
 const CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+/** 空结果只短缓存：既避免自动补查重复请求前序空类别，也允许上游稍后补录数据。 */
+const EMPTY_CACHE_TTL_MS = 5 * 60 * 1000;
 /** 每小时最多真实 spawn 多少次 CLI，防止连点或多标签页刷出费用。 */
 const HOURLY_CALL_CAP = 30;
 const HOUR_MS = 60 * 60 * 1000;
@@ -22,6 +24,7 @@ const HOUR_MS = 60 * 60 * 1000;
 interface CacheEntry {
   at: number;
   result: DiscoverCategoryResult;
+  negative?: boolean;
 }
 
 const cache = new Map<string, CacheEntry>();
@@ -37,7 +40,8 @@ function maskApiKey(key: string | undefined): string | null {
 function pruneCache(): void {
   const now = Date.now();
   for (const [key, entry] of cache) {
-    if (now - entry.at >= CACHE_TTL_MS) cache.delete(key);
+    const ttl = entry.negative ? EMPTY_CACHE_TTL_MS : CACHE_TTL_MS;
+    if (now - entry.at >= ttl) cache.delete(key);
   }
 }
 
@@ -129,7 +133,7 @@ function failedBatch(
     fetchedAt,
     ok: false,
     error,
-    results: categories.map((category) => ({ category, items: [], error, proof: null })),
+    results: categories.map((category) => ({ category, status: "error", items: [], error, proof: null })),
   };
 }
 
@@ -152,8 +156,9 @@ async function discoverCategory(
   inflight.set(cacheKey, task);
   try {
     const result = await task;
-    // 只缓存成功结果，失败要允许立刻重试
-    if (!result.error) cache.set(cacheKey, { at: Date.now(), result });
+    // 正常结果缓存 2 小时；明确的空 itemList 只缓存 5 分钟，供补查复用。
+    const empty = isConfirmedEmptyResult(result);
+    if (!result.error || empty) cache.set(cacheKey, { at: Date.now(), result, negative: empty });
     return result;
   } finally {
     inflight.delete(cacheKey);
@@ -167,6 +172,15 @@ function asCacheHit(result: DiscoverCategoryResult): DiscoverCategoryResult {
   };
 }
 
+function isConfirmedEmptyResult(result: DiscoverCategoryResult): boolean {
+  return Boolean(
+    result.status === "empty" &&
+    result.items.length === 0 &&
+    result.proof?.exitCode === 0 &&
+    result.proof.rawItemCount === 0,
+  );
+}
+
 async function callCategory(
   cityName: string,
   category: string,
@@ -176,7 +190,7 @@ async function callCategory(
   if (spawnTimestamps.length >= HOURLY_CALL_CAP) {
     const error = `本小时真实调用已达上限（${HOURLY_CALL_CAP} 次），已拒绝新的调用以避免继续产生费用。请等待缓存过期或下个整点。`;
     console.warn(`[flyai] ${error}`);
-    return { category, items: [], error, proof: null };
+    return { category, status: "error", items: [], error, proof: null };
   }
 
   spawnTimestamps.push(Date.now());
@@ -198,7 +212,7 @@ async function callCategory(
   );
 
   if (run.error) {
-    return { category, items: [], error: run.error, proof: { ...proof, rawItemCount: 0 } };
+    return { category, status: "error", items: [], error: run.error, proof: { ...proof, rawItemCount: 0 } };
   }
   return parsePoiPayload(category, run.stdout, proof);
 }
@@ -222,6 +236,7 @@ export function parsePoiPayload(
   } catch (error) {
     return {
       category,
+      status: "error",
       items: [],
       proof: { ...proof, rawItemCount: 0 },
       error: `flyai 输出不是合法 JSON：${(error as Error).message}；输出开头：${tail(stdout, 200)}`,
@@ -231,6 +246,7 @@ export function parsePoiPayload(
   if (payload.status !== 0) {
     return {
       category,
+      status: "error",
       items: [],
       proof: { ...proof, rawItemCount: 0 },
       error: `飞猪返回非成功状态：status=${payload.status} message=${payload.message ?? "无"}${
@@ -239,7 +255,17 @@ export function parsePoiPayload(
     };
   }
 
-  const rawList = Array.isArray(payload.data?.itemList) ? (payload.data?.itemList ?? []) : [];
+  if (!Array.isArray(payload.data?.itemList)) {
+    return {
+      category,
+      status: "error",
+      items: [],
+      proof: { ...proof, rawItemCount: 0 },
+      error: "飞猪成功响应缺少有效的 data.itemList 数组，已停止自动补查。",
+    };
+  }
+
+  const rawList = payload.data.itemList;
   const items = rawList.flatMap((raw, index) => {
     const poi = toDiscoveredPoi(raw, category, index, proof.invokedAt);
     return poi ? [poi] : [];
@@ -247,16 +273,18 @@ export function parsePoiPayload(
   const fullProof: FlyAiCallProof = { ...proof, rawItemCount: rawList.length };
 
   if (!items.length) {
+    const confirmedEmpty = rawList.length === 0;
     return {
       category,
+      status: confirmedEmpty ? "empty" : "error",
       items: [],
       proof: fullProof,
-      error: rawList.length
-        ? `飞猪返回 ${rawList.length} 条数据，但全部缺少 name 字段，已丢弃。`
-        : "飞猪返回成功但 itemList 为空，该类别在这个城市可能没有收录。",
+      error: confirmedEmpty
+        ? "飞猪返回成功但 itemList 为空，该类别在这个城市可能没有收录。"
+        : `飞猪返回 ${rawList.length} 条数据，但全部缺少 name 字段，已丢弃并停止自动补查。`,
     };
   }
-  return { category, items, proof: fullProof, error: null };
+  return { category, status: "ok", items, proof: fullProof, error: null };
 }
 
 function toText(value: unknown): string | null {
